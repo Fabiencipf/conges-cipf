@@ -11,4 +11,4 @@ jobs:
     steps:
       - name: Ping Supabase
         run: |
-          curl -sf -H "apikey: sb_publishable_6gvkUAmnOZfAF0guOznfJg_qpapRS4J" "https://hyljyxgnmyvqsquuwkyg.supabase.co/rest/v1/conges_state?select=id&limit=1"
+          curl -s -H "apikey: sb_publishable_6gvkUAmnOZfAF0guOznfJg_qpapRS4J" "https://hyljyxgnmyvqsquuwkyg.supabase.co/rest/v1/conges_state?select=id&limit=1"
