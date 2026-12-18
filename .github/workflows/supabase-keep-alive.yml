@@ -1,0 +1,31 @@
+name: Supabase Keep-Alive
+
+Exécute un "ping" automatique tous les 3 jours à 08:00 UTC
+
+pour éviter que le projet gratuit Supabase ne soit mis en pause après 7 jours d'inactivité.
+
+on:
+schedule:
+- cron: '0 8 */3 * *'
+
+Permet aussi de lancer un test manuel depuis l'onglet "Actions" de GitHub
+
+workflow_dispatch:
+
+jobs:
+ping-supabase:
+runs-on: ubuntu-latest
+steps:
+- name: Envoyer un ping à l'API REST Supabase
+run: |
+STATUS=$(curl -s -o /dev/null -w "%{http_code}" 
+
+-H "apikey: sb_publishable_6gvkUAmnOZfAF0guOznfJg_qpapRS4J" 
+
+"https://hyljyxgnmyvqsquuwkyg.supabase.co/rest/v1/conges_state?select=id&limit=1")
+echo "Code HTTP retourné par Supabase : $STATUS"
+if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 400 ]; then
+echo "✅ Supabase est bien actif."
+else
+echo "⚠️ Réponse inattendue : $STATUS"
+fi
