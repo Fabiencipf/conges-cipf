@@ -1,24 +1,13 @@
 name: Supabase Keep-Alive
 
 on:
-schedule:
-- cron: '0 8 */3 * *'
-workflow_dispatch:
+  schedule:
+    - cron: '0 8 */3 * *'
+  workflow_dispatch:
 
 jobs:
-ping-supabase:
-runs-on: ubuntu-latest
-steps:
-- name: Envoyer un ping a Supabase
-run: |
-STATUS=$(curl -s -o /dev/null -w "%{http_code}" 
-
--H "apikey: sb_publishable_6gvkUAmnOZfAF0guOznfJg_qpapRS4J" 
-
-"https://hyljyxgnmyvqsquuwkyg.supabase.co/rest/v1/conges_state?select=id&limit=1")
-echo "Code HTTP : $STATUS"
-if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 400 ]; then
-echo "Supabase est bien actif."
-else
-echo "Reponse inattendue : $STATUS"
-fi
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase
+        run: curl -sf -H "apikey: sb_publishable_6gvkUAmnOZfAF0guOznfJg_qpapRS4J" "https://hyljyxgnmyvqsquuwkyg.supabase.co/rest/v1/conges_state?select=id&limit=1"
