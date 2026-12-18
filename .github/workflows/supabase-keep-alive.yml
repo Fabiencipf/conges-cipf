@@ -10,4 +10,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping Supabase
-        run: curl -sf -H "apikey: sb_publishable_6gvkUAmnOZfAF0guOznfJg_qpapRS4J" "https://hyljyxgnmyvqsquuwkyg.supabase.co/rest/v1/conges_state?select=id&limit=1"
+        run:|
+          curl -sf -H "apikey: sb_publishable_6gvkUAmnOZfAF0guOznfJg_qpapRS4J" "https://hyljyxgnmyvqsquuwkyg.supabase.co/rest/v1/conges_state?select=id&limit=1"
