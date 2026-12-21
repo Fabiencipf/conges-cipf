@@ -110,6 +110,12 @@
             background-color: #334155;
             color: #ffffff;
         }
+        .leave-CC {
+            background-color: #0E7490;
+            background-image: repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0.30) 3px, transparent 3px, transparent 7px);
+            color: #ffffff;
+            border: 1.5px solid #164E63;
+        }
         .leave-F {
             background-color: #e2e8f0;
             color: #1e293b;
@@ -184,9 +190,9 @@
             table { font-size: 9px !important; }
             #print-stamp { display: block !important; font-size: 10px; color: #334155; text-align: right; margin: 0 0 4px 0; }
             /* Récap congés & Heures sup. : mise en page d'impression */
-            #view-summary .overflow-x-auto, #view-overtime .overflow-x-auto { overflow: visible !important; }
+            #view-summary .overflow-x-auto, #view-overtime .overflow-x-auto, #view-history .overflow-x-auto { overflow: visible !important; }
             #view-overtime .lg\:grid-cols-3 { display: block !important; }
-            #form-add-overtime, #ot-filter-emp, #summary-detail-emp-select, [data-action="print-tab"] { display: none !important; }
+            #form-add-overtime, #ot-filter-emp, #summary-detail-emp-select, #history-emp-filter, [data-action="print-tab"] { display: none !important; }
             #ot-summary-cards { display: grid !important; grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
             #view-overtime table thead th:last-child, #ot-history-tbody td:last-child:not([colspan]) { display: none !important; }
             tr { break-inside: avoid; }
@@ -233,6 +239,10 @@
                     <button type="button" id="tab-btn-holidays" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 font-bold hover:bg-white transition flex items-center gap-1.5">
                         <span>Jours fériés</span>
                         <span id="tab-holidays-badge" class="bg-slate-700 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">10</span>
+                    </button>
+                    <button type="button" id="tab-btn-history" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 font-bold hover:bg-white transition flex items-center gap-1.5">
+                        <span>Historique</span>
+                        <span id="tab-history-badge" title="Nouvelles modifications faites par d'autres depuis votre dernière visite" class="bg-slate-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">0</span>
                     </button>
                     <button type="button" id="tab-btn-presence" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 font-bold hover:bg-white transition flex items-center gap-1.5">
                         <span>Présents</span>
@@ -524,6 +534,7 @@
                         <option value="RREC">💚 RREC — Report Récup. (N-1)</option>
                         <option value="HS">➕ HS — Ajouter Heures sup.</option>
                         <option value="M">⬛ M — Maladie</option>
+                        <option value="CC">🟦 CC — Congé de circonstance</option>
                         <option value="F">⬜ F — Jour férié</option>
                         <option value="ERASE">🗑️ Effacer / Vider la journée</option>
                     </select>
@@ -907,6 +918,38 @@
     <!-- =========================================================
          6. VUE PRINCIPALE 4 : ONGLET FEUILLE DE PRÉSENCE
     ========================================================== -->
+    <!-- =========================================================
+         ONGLET HISTORIQUE DES MODIFICATIONS
+    ========================================================== -->
+    <main id="view-history" class="hidden flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-5 py-3">
+        <div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+            <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 bg-slate-50">
+                <div>
+                    <h2 class="text-sm font-extrabold text-slate-900">Historique des modifications</h2>
+                    <p id="history-info" class="text-xs text-slate-500">Qui a modifié quoi, et quand.</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <select id="history-emp-filter" class="no-print text-xs font-semibold border border-slate-300 rounded-lg px-2 py-1.5 bg-white"></select>
+                    <button type="button" data-action="print-tab" class="no-print inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition">🖨️ Imprimer cet onglet</button>
+                </div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="bg-slate-100 text-slate-700 font-extrabold border-b border-slate-200">
+                            <th class="py-2.5 px-3">Date et heure</th>
+                            <th class="py-2.5 px-3">Modifié par</th>
+                            <th class="py-2.5 px-3">Collaborateur</th>
+                            <th class="py-2.5 px-3">Modification</th>
+                            <th class="py-2.5 px-3">Détail</th>
+                        </tr>
+                    </thead>
+                    <tbody id="history-tbody" class="divide-y divide-slate-100"></tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
     <main id="view-presence" class="hidden flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-5 py-3">
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
@@ -989,6 +1032,7 @@
                             <th class="py-2.5 px-2.5 text-center bg-sky-50/70">RV20 (N-1)</th>
                             <th class="py-2.5 px-2.5 text-center bg-yellow-50/70">RV4 (N-1)</th>
                             <th class="py-2.5 px-2.5 text-center bg-slate-200/70">Maladie (M)</th>
+                            <th class="py-2.5 px-2.5 text-center bg-cyan-100/70">Circonst. (CC)</th>
                             <th class="py-2.5 px-3 text-right bg-blue-100/70 text-blue-950 font-extrabold">Solde restant</th>
                         </tr>
                     </thead>
@@ -1350,6 +1394,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 RV4:  { code: 'RV4',  label: 'Report Vac. 4j',    css: 'leave-RV4' },
                 RREC: { code: 'RREC', label: 'Report Récup.',     css: 'leave-RREC' },
                 M:    { code: 'M',    label: 'Maladie',           css: 'leave-M' },
+                CC:   { code: 'CC',   label: 'Congé de circonstance', css: 'leave-CC' },
                 F:    { code: 'F',    label: 'Jour férié',        css: 'leave-F' },
                 HS:   { code: 'HS',   label: 'Heures sup.',       css: 'leave-HS' }
             };
@@ -1577,14 +1622,296 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 }
                 if (!base.leaves || typeof base.leaves !== 'object') base.leaves = {};
                 if (!Array.isArray(base.overtimeLogs)) base.overtimeLogs = [];
+                if (!Array.isArray(base.history)) base.history = [];
                 if (!base.holidaysByYear || typeof base.holidaysByYear !== 'object') base.holidaysByYear = {};
                 if (!base.selectedEmployeeId || !base.employees.some(e => e.id === base.selectedEmployeeId)) {
                     base.selectedEmployeeId = base.employees[0].id;
                 }
                 state = base;
+                takeTrackedSnapshot();
+            }
+
+            /* ---------------------------------------------------------
+               JOURNAL DES MODIFICATIONS (onglet Historique)
+            ---------------------------------------------------------- */
+            const HISTORY_MAX = 1000;
+            let trackedSnapStr = null;
+            let historyBulkNote = null;
+            let historyHighlightSince = '';
+            let lastSwitchedTab = null;
+
+            function makeHistoryId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+            function currentActorEmail() {
+                return (supabaseUser && supabaseUser.email) ? String(supabaseUser.email).trim().toLowerCase() : 'local';
+            }
+
+            function mkEntry(props) {
+                return Object.assign({ id: makeHistoryId(), ts: new Date().toISOString(), by: currentActorEmail() }, props);
+            }
+
+            function appendHistory(entries) {
+                if (!entries || entries.length === 0) return;
+                if (!Array.isArray(state.history)) state.history = [];
+                state.history = state.history.concat(entries).slice(-HISTORY_MAX);
+            }
+
+            function mergeHistory(a, b) {
+                const map = new Map();
+                [].concat(Array.isArray(a) ? a : [], Array.isArray(b) ? b : []).forEach(e => {
+                    if (e && e.id && !map.has(e.id)) map.set(e.id, e);
+                });
+                return Array.from(map.values()).sort((x, y) => String(x.ts).localeCompare(String(y.ts))).slice(-HISTORY_MAX);
+            }
+
+            function takeTrackedSnapshot() {
+                try {
+                    trackedSnapStr = JSON.stringify({ leaves: state.leaves || {}, ot: state.overtimeLogs || [] });
+                } catch (e) { trackedSnapStr = null; }
+            }
+
+            function empNameById(id) {
+                const e = state.employees.find(x => String(x.id) === String(id));
+                return e ? e.name : String(id);
+            }
+
+            // Compare l'état suivi (congés + heures sup.) avant / après et renvoie les modifications
+            function collectTrackedChanges() {
+                if (trackedSnapStr === null) return [];
+                let prev;
+                try { prev = JSON.parse(trackedSnapStr); } catch (e) { return []; }
+                const out = [];
+                const prevLeaves = prev.leaves || {};
+                const curLeaves = state.leaves || {};
+                new Set([...Object.keys(prevLeaves), ...Object.keys(curLeaves)]).forEach(empId => {
+                    const a = prevLeaves[empId] || {};
+                    const b = curLeaves[empId] || {};
+                    new Set([...Object.keys(a), ...Object.keys(b)]).forEach(d => {
+                        const o = a[d];
+                        const n = b[d];
+                        if (JSON.stringify(o) === JSON.stringify(n)) return;
+                        out.push({
+                            k: 'L', a: !o ? 'add' : (!n ? 'del' : 'chg'), e: String(empId), n: empNameById(empId), d,
+                            f: o ? o.type : null, t: n ? n.type : null, h: n ? (Number(n.hours) || 0) : (Number(o.hours) || 0)
+                        });
+                    });
+                });
+                const prevOt = new Map((prev.ot || []).map(l => [l.id, l]));
+                const curOt = new Map((state.overtimeLogs || []).map(l => [l.id, l]));
+                curOt.forEach((l, id) => {
+                    if (!prevOt.has(id)) out.push({ k: 'HS', a: 'add', e: String(l.empId), n: empNameById(l.empId), d: String(l.date), h: Number(l.hours) || 0 });
+                });
+                prevOt.forEach((l, id) => {
+                    if (!curOt.has(id)) out.push({ k: 'HS', a: 'del', e: String(l.empId), n: empNameById(l.empId), d: String(l.date), h: Number(l.hours) || 0 });
+                });
+                return out;
+            }
+
+            function logSettingsChanges(oldEmps, newEmps) {
+                const entries = [];
+                const oldMap = new Map(oldEmps.map(e => [e.id, e]));
+                newEmps.forEach(ne => {
+                    const oe = oldMap.get(ne.id);
+                    if (!oe) {
+                        entries.push(mkEntry({ k: 'S', a: 'add', e: String(ne.id), n: ne.name, x: 'Collaborateur ajouté' }));
+                        return;
+                    }
+                    const changed = [];
+                    if (oe.name !== ne.name) changed.push('nom');
+                    if ((oe.email || '') !== (ne.email || '')) changed.push('e-mail');
+                    if (JSON.stringify([oe.scheduleEven, oe.scheduleOdd]) !== JSON.stringify([ne.scheduleEven, ne.scheduleOdd])) changed.push('horaires');
+                    if (!!oe.isAdmin !== !!ne.isAdmin) changed.push('rôle');
+                    const qYears = [];
+                    Object.keys(ne.quotas || {}).forEach(y => {
+                        const before = (oe.quotas && oe.quotas[y] !== undefined)
+                            ? oe.quotas[y]
+                            : getEmployeeYearQuotas(JSON.parse(JSON.stringify(oe)), y);
+                        if (JSON.stringify(before) !== JSON.stringify(ne.quotas[y])) qYears.push(y);
+                    });
+                    if (qYears.length) changed.push('quotas ' + qYears.sort().join(', '));
+                    if (changed.length) entries.push(mkEntry({ k: 'S', a: 'chg', e: String(ne.id), n: ne.name, x: changed.join(', ') }));
+                });
+                oldEmps.forEach(oe => {
+                    if (!newEmps.some(ne => ne.id === oe.id)) {
+                        entries.push(mkEntry({ k: 'S', a: 'del', e: String(oe.id), n: oe.name, x: 'Collaborateur supprimé' }));
+                    }
+                });
+                appendHistory(entries);
+            }
+
+            function histSeenKey() { return 'conges_history_seen_v1_' + currentActorEmail(); }
+            function getHistoryLastSeen() {
+                try { return localStorage.getItem(histSeenKey()); } catch (e) { return null; }
+            }
+            function setHistoryLastSeen(ts) {
+                try { localStorage.setItem(histSeenKey(), ts || ''); } catch (e) {}
+            }
+            function newestHistoryTs() {
+                const h = Array.isArray(state.history) ? state.history : [];
+                return h.reduce((m, e) => (e && e.ts > m ? e.ts : m), '');
+            }
+
+            // L'historique est réservé aux administrateurs
+            function canSeeHistory() {
+                return !getCurrentRestrictedEmployee();
+            }
+
+            function groupHistory(entries) {
+                const sorted = entries.slice().sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+                const groups = [];
+                const open = new Map();
+                sorted.forEach(en => {
+                    const key = [en.by, en.k, en.a, en.e, en.f, en.t, en.x].join('|');
+                    const g = open.get(key);
+                    if (g && (new Date(en.ts) - new Date(g.tsEnd)) <= 10 * 60 * 1000) {
+                        g.items.push(en);
+                        g.tsEnd = en.ts;
+                    } else {
+                        const ng = { items: [en], ts: en.ts, tsEnd: en.ts };
+                        groups.push(ng);
+                        open.set(key, ng);
+                    }
+                });
+                return groups.reverse();
+            }
+
+            function countNewHistory() {
+                const seen = getHistoryLastSeen();
+                if (seen === null) {
+                    setHistoryLastSeen(newestHistoryTs());
+                    return 0;
+                }
+                const me = currentActorEmail();
+                const fresh = (state.history || []).filter(e => e && e.ts > seen && e.by !== me);
+                return groupHistory(fresh).length;
+            }
+
+            function updateHistoryBadge() {
+                const btn = document.getElementById('tab-btn-history');
+                const badge = document.getElementById('tab-history-badge');
+                if (!btn) return;
+                const allowed = canSeeHistory();
+                btn.classList.toggle('hidden', !allowed);
+                if (!badge) return;
+                const n = (allowed && state.activeTab !== 'history') ? countNewHistory() : 0;
+                badge.textContent = String(n);
+                badge.classList.toggle('bg-rose-600', n > 0);
+                badge.classList.toggle('bg-slate-500', n === 0);
+            }
+
+            function historyActorName(by) {
+                if (by === 'local') return 'Utilisateur local';
+                const emp = state.employees.find(e => e.email && String(e.email).trim().toLowerCase() === by);
+                return emp ? emp.name.replace(/\s+\d+$/, '') : by;
+            }
+
+            function fmtHistoryDate(key) {
+                const [y, m, d] = String(key).split('-');
+                return `${d}/${m}/${y}`;
+            }
+
+            // Regroupe des dates en plages (les week-ends entre deux jours ne coupent pas la plage)
+            function formatDateRanges(dates) {
+                const sorted = Array.from(new Set(dates)).sort();
+                const ranges = [];
+                let start = null;
+                let prev = null;
+                const adjacent = (a, b) => {
+                    const da = parseDateKey(a);
+                    const db = parseDateKey(b);
+                    const cur = new Date(da.getFullYear(), da.getMonth(), da.getDate() + 1);
+                    while (cur < db) {
+                        if (cur.getDay() !== 0 && cur.getDay() !== 6) return false;
+                        cur.setDate(cur.getDate() + 1);
+                    }
+                    return true;
+                };
+                sorted.forEach(d => {
+                    if (start === null) { start = d; prev = d; return; }
+                    if (adjacent(prev, d)) { prev = d; return; }
+                    ranges.push([start, prev]);
+                    start = d; prev = d;
+                });
+                if (start !== null) ranges.push([start, prev]);
+                return ranges.map(([a, b]) => a === b ? fmtHistoryDate(a) : `${fmtHistoryDate(a).slice(0, 5)} → ${fmtHistoryDate(b)}`).join(', ');
+            }
+
+            function describeHistoryGroup(g) {
+                const it = g.items[0];
+                const lab = (code) => (LEAVE_TYPES[code] ? `${code} · ${LEAVE_TYPES[code].label}` : String(code));
+                const dates = g.items.map(x => x.d).filter(Boolean);
+                const range = dates.length ? formatDateRanges(dates) : '';
+                const sumH = Math.round(g.items.reduce((s, x) => s + (Number(x.h) || 0), 0) * 100) / 100;
+                if (it.k === 'L') {
+                    const action = it.a === 'add' ? `Ajout : ${lab(it.t)}` : (it.a === 'del' ? `Suppression : ${lab(it.f)}` : `${lab(it.f)} → ${lab(it.t)}`);
+                    const code = it.t || it.f;
+                    let detail = `${range} · ${g.items.length} case${g.items.length > 1 ? 's' : ''}`;
+                    if (code === 'REC' || code === 'RREC') detail += ` · −${formatHours(sumH)}`;
+                    return { action, detail };
+                }
+                if (it.k === 'HS') {
+                    return { action: it.a === 'add' ? 'Heures sup. ajoutées' : 'Heures sup. supprimées', detail: `${range} · +${formatHours(sumH)}` };
+                }
+                if (it.k === 'S') return { action: 'Équipe & Quotas modifiés', detail: it.x || '' };
+                if (it.k === 'H') {
+                    return { action: it.a === 'add' ? 'Jour férié ajouté' : 'Jour férié supprimé', detail: `${it.d ? fmtHistoryDate(it.d) : ''} · ${it.x || ''}` };
+                }
+                if (it.k === 'B') return { action: 'Opération groupée', detail: `${it.x || ''} (${it.c || 0} cases)` };
+                return { action: '—', detail: '' };
+            }
+
+            function renderHistoryView() {
+                const tbody = document.getElementById('history-tbody');
+                if (!tbody) return;
+                if (!canSeeHistory()) { tbody.innerHTML = ''; return; }
+                const sel = document.getElementById('history-emp-filter');
+                const all = Array.isArray(state.history) ? state.history : [];
+                if (sel) {
+                    const prev = sel.value || 'ALL';
+                    const names = new Map();
+                    state.employees.forEach(e => names.set(String(e.id), e.name));
+                    all.forEach(e => { if (e.e && !names.has(String(e.e))) names.set(String(e.e), e.n || e.e); });
+                    sel.innerHTML = `<option value="ALL">Tous les collaborateurs</option>` +
+                        Array.from(names.entries()).map(([id, nm]) => `<option value="${id}" ${id === prev ? 'selected' : ''}>${nm}</option>`).join('');
+                }
+                const f = sel ? sel.value : 'ALL';
+                const groups = groupHistory(all.filter(e => f === 'ALL' || String(e.e) === String(f)));
+                const me = currentActorEmail();
+                const fmtTs = (ts) => new Date(ts).toLocaleString('fr-BE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+                if (groups.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-400">Aucune modification enregistrée pour le moment. Le journal se remplit à partir de maintenant, à chaque modification du planning.</td></tr>`;
+                } else {
+                    tbody.innerHTML = groups.slice(0, 400).map(g => {
+                        const it = g.items[0];
+                        const d = describeHistoryGroup(g);
+                        const isNew = g.items.some(x => x.ts > historyHighlightSince && x.by !== me);
+                        return `<tr class="${isNew ? 'bg-amber-50' : 'hover:bg-slate-50'}">
+                            <td class="py-2 px-3 whitespace-nowrap font-bold">${fmtTs(g.tsEnd)}${isNew ? ' <span class="ml-1 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-extrabold">Nouveau</span>' : ''}</td>
+                            <td class="py-2 px-3">${historyActorName(it.by)}</td>
+                            <td class="py-2 px-3 font-semibold">${it.n || '—'}</td>
+                            <td class="py-2 px-3">${d.action}</td>
+                            <td class="py-2 px-3 text-slate-600">${d.detail}</td>
+                        </tr>`;
+                    }).join('');
+                }
+                const info = document.getElementById('history-info');
+                if (info) info.textContent = `${groups.length} modification${groups.length > 1 ? 's' : ''} affichée${groups.length > 1 ? 's' : ''} (journal limité aux ${HISTORY_MAX} dernières opérations).`;
+                // Tout est « lu » une fois l'onglet affiché
+                setHistoryLastSeen(newestHistoryTs());
             }
 
             function saveState(skipCloudPush) {
+                if (isPullingFromCloud) {
+                    takeTrackedSnapshot();
+                } else {
+                    const changes = collectTrackedChanges();
+                    if (changes.length > 0) {
+                        if (historyBulkNote) appendHistory([mkEntry({ k: 'B', x: historyBulkNote, c: changes.length })]);
+                        else appendHistory(changes.map(c => mkEntry(c)));
+                    }
+                    historyBulkNote = null;
+                    takeTrackedSnapshot();
+                }
                 try {
                     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
                 } catch (e) {}
@@ -1635,14 +1962,14 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     RREC: Number(rep.RREC) || 0
                 };
 
-                const used = { V20: 0, V4: 0, NOEL: 0, FER: 0, REC: 0, RV20: 0, RV4: 0, RREC: 0, M: 0, F: 0 };
+                const used = { V20: 0, V4: 0, NOEL: 0, FER: 0, REC: 0, RV20: 0, RV4: 0, RREC: 0, M: 0, CC: 0, F: 0 };
                 const empLeaves = (state.leaves && state.leaves[emp.id]) ? state.leaves[emp.id] : {};
                 Object.entries(empLeaves).forEach(([dKey, entry]) => {
                     if (!dKey.startsWith(String(year) + '-') || !entry) return;
                     const t = entry.type;
                     if (used[t] !== undefined) {
                         // Férié à récupérer : 1 jour valorisé à la journée moyenne. Noël–Nouvel An : compté en jours (1 par case, 0,5 si demi-journée)
-                        const countedHours = (t === 'FER') ? 1 : ((t === 'NOEL' || t === 'M') ? (entry.half ? 0.5 : 1) : (Number(entry.hours) || 0));
+                        const countedHours = (t === 'FER') ? 1 : ((t === 'NOEL' || t === 'M' || t === 'CC') ? (entry.half ? 0.5 : 1) : (Number(entry.hours) || 0));
                         used[t] = Math.round((used[t] + countedHours) * 100) / 100;
                     }
                 });
@@ -1878,7 +2205,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                             label: 'AUTRES :',
                             boxCss: 'bg-slate-100/80 border-slate-300',
                             labelCss: 'text-slate-700',
-                            tools: ['HS', 'M', 'F', 'ERASE']
+                            tools: ['HS', 'M', 'CC', 'F', 'ERASE']
                         }
                     ];
 
@@ -2100,7 +2427,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                                 ? info.css
                                 : (hasOt ? 'leave-HS' : (isWe ? 'bg-slate-100' : (isDayOff ? 'day-off' : 'bg-white')));
                             const titleParts = [`${emp.name} — ${dKey}`];
-                            if (lv) titleParts.push((lv.type === 'FER' || lv.type === 'NOEL' || lv.type === 'M') ? `${lv.type} ${(lv.type !== 'FER' && lv.half) ? '0,5' : '1'} jour` : `${lv.type} ${formatHours(lv.hours)}`);
+                            if (lv) titleParts.push((lv.type === 'FER' || lv.type === 'NOEL' || lv.type === 'M' || lv.type === 'CC') ? `${lv.type} ${(lv.type !== 'FER' && lv.half) ? '0,5' : '1'} jour` : `${lv.type} ${formatHours(lv.hours)}`);
                             if (hasOt) titleParts.push(`Heures sup. : +${formatHours(otHours)}`);
                             if (isDayOff && !lv && !hasOt) titleParts.push('Jour non travaillé (temps partiel)');
                             row += `<td data-emp="${emp.id}" data-day="${d}" data-date="${dKey}" class="text-center h-9 align-middle font-extrabold text-[10px] ${isUnlocked ? 'cursor-pointer' : 'cursor-not-allowed'} ${cls}" title="${titleParts.join(' · ')}">${label}</td>`;
@@ -2199,7 +2526,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                             ? info.css
                             : (hasOt ? 'leave-HS' : (isDayOff ? 'day-off' : 'bg-slate-100 text-slate-500'));
                         const badgeText = lv
-                            ? `${lv.type} · ${(lv.type === 'FER' || lv.type === 'NOEL' || lv.type === 'M') ? ((lv.type !== 'FER' && lv.half) ? '0,5 j' : '1 j') : (((lv.type === 'REC' || lv.type === 'RREC') ? '-' : '') + formatHours(lv.hours))}${hasOt ? ` (+${formatHours(otHours)} HS)` : ''}`
+                            ? `${lv.type} · ${(lv.type === 'FER' || lv.type === 'NOEL' || lv.type === 'M' || lv.type === 'CC') ? ((lv.type !== 'FER' && lv.half) ? '0,5 j' : '1 j') : (((lv.type === 'REC' || lv.type === 'RREC') ? '-' : '') + formatHours(lv.hours))}${hasOt ? ` (+${formatHours(otHours)} HS)` : ''}`
                             : (hasOt ? `HS · +${formatHours(otHours)}` : (isDayOff ? 'Non travaillé' : 'Travail / Libre'));
                         cards.push(`<button type="button" data-mob-date="${dKey}" class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white shadow-sm active:bg-slate-50">
                             <span class="text-xs font-extrabold text-slate-900">${DAYS_SHORT[dow]} ${d} ${MONTHS_SHORT[month]}</span>
@@ -2359,7 +2686,8 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     tbody.querySelectorAll('[data-del-hol]').forEach(btn => {
                         btn.onclick = () => {
                             if (getCurrentRestrictedEmployee()) return;
-                            list.splice(Number(btn.dataset.delHol), 1);
+                            const removedHol = list.splice(Number(btn.dataset.delHol), 1)[0];
+                            if (removedHol) appendHistory([mkEntry({ k: 'H', a: 'del', e: '', n: '', d: removedHol.date, x: removedHol.label })]);
                             saveState();
                             renderHolidaysView();
                         };
@@ -2375,6 +2703,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                         if (!d || !l) return;
                         if (getCurrentRestrictedEmployee()) return;
                         list.push({ date: d, label: l });
+                        appendHistory([mkEntry({ k: 'H', a: 'add', e: '', n: '', d: d, x: l })]);
                         list.sort((a, b) => a.date.localeCompare(b.date));
                         document.getElementById('hol-label-input').value = '';
                         saveState();
@@ -2397,6 +2726,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                                 state.leaves[emp.id][h.date] = { type: 'F', half: false, hours: sched };
                             });
                         });
+                        historyBulkNote = `Jours fériés ${year} appliqués au planning`;
                         saveState();
                         renderAll();
                         showToast(`Jours fériés ${year} appliqués au planning.`);
@@ -2518,6 +2848,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                                 <td class="py-2 px-2.5 text-center">${fmtPair(bal.used.RV20, bal.init.RV20)}</td>
                                 <td class="py-2 px-2.5 text-center">${fmtPair(bal.used.RV4, bal.init.RV4)}</td>
                                 <td class="py-2 px-2.5 text-center font-bold text-slate-700">${formatDays(bal.used.M)}</td>
+                                <td class="py-2 px-2.5 text-center font-bold text-cyan-800">${formatDays(bal.used.CC)}</td>
                                 <td class="py-2.5 px-3 text-right font-extrabold ${totalRemNoRec < 0 ? 'text-rose-600' : 'text-blue-800'} bg-blue-50/50">${formatHours(totalRemNoRec)}</td>
                             </tr>
                         `;
@@ -2542,14 +2873,14 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 if (!detailTbody) return;
 
                 const empLeaves = state.leaves?.[empId] || {};
-                const allowedTypes = new Set(['V20', 'V4', 'NOEL', 'FER', 'RV20', 'RV4', 'M']);
+                const allowedTypes = new Set(['V20', 'V4', 'NOEL', 'FER', 'RV20', 'RV4', 'M', 'CC']);
                 const entries = Object.entries(empLeaves)
                     .filter(([dKey, entry]) => dKey.startsWith(String(year) + '-') && entry && allowedTypes.has(entry.type))
                     .sort((a, b) => a[0].localeCompare(b[0]));
 
                 const detailEmp = state.employees.find(x => x.id === empId);
                 const detailAvgDay = getEmpAverageDailyHours(detailEmp);
-                const totalH = entries.reduce((sum, [, e]) => sum + ((e.type === 'FER' || e.type === 'NOEL' || e.type === 'M') ? detailAvgDay : (Number(e.hours) || 0)), 0);
+                const totalH = entries.reduce((sum, [, e]) => sum + ((e.type === 'FER' || e.type === 'NOEL' || e.type === 'M' || e.type === 'CC') ? detailAvgDay : (Number(e.hours) || 0)), 0);
                 if (statsEl) {
                     statsEl.textContent = `${entries.length} journée(s) — Total : ${formatHours(totalH)}`;
                 }
@@ -2567,7 +2898,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                             <td class="py-2 px-3 font-bold text-slate-900">${dKey}</td>
                             <td class="py-2 px-3 text-slate-600">${DAYS_SHORT[dt.getDay()]}</td>
                             <td class="py-2 px-3"><span class="px-2 py-0.5 rounded text-[10px] font-extrabold ${info.css}">${entry.type}</span> <span class="text-slate-700 font-medium ml-1">${info.label}</span></td>
-                            <td class="py-2 px-3 text-right font-bold text-slate-900">${(entry.type === 'FER' || entry.type === 'NOEL' || entry.type === 'M') ? ((entry.type !== 'FER' && entry.half) ? '0,5 jour' : '1 jour') : formatHours(entry.hours)}</td>
+                            <td class="py-2 px-3 text-right font-bold text-slate-900">${(entry.type === 'FER' || entry.type === 'NOEL' || entry.type === 'M' || entry.type === 'CC') ? ((entry.type !== 'FER' && entry.half) ? '0,5 jour' : '1 jour') : formatHours(entry.hours)}</td>
                         </tr>
                     `;
                 }).join('');
@@ -2577,6 +2908,13 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                NAVIGATION ENTRE ONGLETS
             ---------------------------------------------------------- */
             function switchTab(tabName) {
+                if (tabName === 'history' && !canSeeHistory()) tabName = 'planning';
+                if (tabName === 'history' && lastSwitchedTab !== 'history') {
+                    // Mémorise la date de la dernière visite pour surligner les nouveautés
+                    const seenBefore = getHistoryLastSeen();
+                    historyHighlightSince = (seenBefore === null) ? newestHistoryTs() : seenBefore;
+                }
+                lastSwitchedTab = tabName;
                 state.activeTab = tabName;
                 document.body.dataset.tab = tabName;
                 const views = {
@@ -2584,14 +2922,16 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     summary: document.getElementById('view-summary'),
                     overtime: document.getElementById('view-overtime'),
                     holidays: document.getElementById('view-holidays'),
-                    presence: document.getElementById('view-presence')
+                    presence: document.getElementById('view-presence'),
+                    history: document.getElementById('view-history')
                 };
                 const btns = {
                     planning: document.getElementById('tab-btn-planning'),
                     summary: document.getElementById('tab-btn-summary'),
                     overtime: document.getElementById('tab-btn-overtime'),
                     holidays: document.getElementById('tab-btn-holidays'),
-                    presence: document.getElementById('tab-btn-presence')
+                    presence: document.getElementById('tab-btn-presence'),
+                    history: document.getElementById('tab-btn-history')
                 };
 
                 Object.keys(views).forEach(k => {
@@ -2609,6 +2949,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 if (tabName === 'overtime') renderOvertimeView();
                 if (tabName === 'holidays') renderHolidaysView();
                 if (tabName === 'presence') renderPresenceView();
+                if (tabName === 'history') renderHistoryView();
             }
 
             /* ---------------------------------------------------------
@@ -3053,14 +3394,18 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     isPushingToCloud = true;
                     let payloadToSend = state;
                     const restrictedMe = getCurrentRestrictedEmployee();
+                    // On relit le serveur pour ne jamais perdre les entrées du journal ajoutées par d'autres personnes entre-temps
+                    const { data: remoteRow, error: remoteErr } = await supabaseClient
+                        .from(SUPABASE_TABLE)
+                        .select('payload')
+                        .eq('id', SUPABASE_DOC_ID)
+                        .maybeSingle();
+                    if (remoteErr) throw remoteErr;
+                    const mergedHistory = mergeHistory(remoteRow && remoteRow.payload ? remoteRow.payload.history : [], state.history);
+                    state.history = mergedHistory;
+                    payloadToSend = Object.assign({}, state, { history: mergedHistory });
                     if (restrictedMe) {
                         // Collaborateur : on part de la version du serveur et on n'y remplace que SA ligne et SES heures sup.
-                        const { data: remoteRow, error: remoteErr } = await supabaseClient
-                            .from(SUPABASE_TABLE)
-                            .select('payload')
-                            .eq('id', SUPABASE_DOC_ID)
-                            .maybeSingle();
-                        if (remoteErr) throw remoteErr;
                         if (remoteRow && remoteRow.payload && Array.isArray(remoteRow.payload.employees)) {
                             const merged = JSON.parse(JSON.stringify(remoteRow.payload));
                             if (!merged.leaves || typeof merged.leaves !== 'object') merged.leaves = {};
@@ -3072,6 +3417,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                                 .filter(l => !myIds.includes(String(l.empId)));
                             const myLogs = (state.overtimeLogs || []).filter(l => myIds.includes(String(l.empId)));
                             merged.overtimeLogs = othersLogs.concat(myLogs);
+                            merged.history = mergedHistory;
                             payloadToSend = merged;
                         }
                     }
@@ -3179,6 +3525,8 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 document.getElementById('tab-btn-overtime').addEventListener('click', () => { saveState(); switchTab('overtime'); });
                 document.getElementById('tab-btn-holidays').addEventListener('click', () => { saveState(); switchTab('holidays'); });
                 document.getElementById('tab-btn-presence').addEventListener('click', () => { saveState(); switchTab('presence'); });
+                document.getElementById('tab-btn-history').addEventListener('click', () => { switchTab('history'); updateHistoryBadge(); });
+                document.getElementById('history-emp-filter').addEventListener('change', () => renderHistoryView());
 
                 document.getElementById('year-select').addEventListener('change', (e) => {
                     state.year = Number(e.target.value) || 2026;
@@ -3194,7 +3542,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
 
                 function preparePrint() {
                     document.body.dataset.tab = state.activeTab;
-                    const titles = { planning: 'Planning', summary: 'Récapitulatif des congés', overtime: 'Heures supplémentaires & récupérations', holidays: 'Jours fériés', presence: 'Présences' };
+                    const titles = { planning: 'Planning', summary: 'Récapitulatif des congés', overtime: 'Heures supplémentaires & récupérations', history: 'Historique des modifications', holidays: 'Jours fériés', presence: 'Présences' };
                     const stamp = document.getElementById('print-stamp');
                     const periodTxt = (state.activeTab === 'planning') ? `${MONTHS_SHORT[state.month]} ${state.year}` : String(state.year);
                     if (stamp) stamp.textContent = `Gestion des congés – ${titles[state.activeTab] || ''} – ${periodTxt} – imprimé le ${new Date().toLocaleDateString('fr-BE')}`;
@@ -3533,6 +3881,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                             e.isAdmin = (e.isAdmin === true);
                             if (adminCount > 0) e.restrictedToOwnRow = !e.isAdmin;
                         });
+                        logSettingsChanges(state.employees, draftEmployees);
                         state.employees = draftEmployees;
                         if (!state.employees.some(e => e.id === state.selectedEmployeeId)) {
                             state.selectedEmployeeId = state.employees[0].id;
@@ -3594,6 +3943,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                             }
                             if (parsed && Array.isArray(parsed.employees)) {
                                 state = Object.assign(state, parsed);
+                                historyBulkNote = 'Données importées depuis un fichier';
                                 saveState();
                                 renderAll();
                                 showToast('Données importées avec succès !');
@@ -3628,6 +3978,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 renderTopSummary();
                 renderControls();
                 switchTab(state.activeTab || 'planning');
+                updateHistoryBadge();
             }
 
             function bootApp() {
