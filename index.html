@@ -4289,6 +4289,13 @@ alter publication supabase_realtime add table public.conges_state;</pre>
 
             function bootApp() {
                 loadState();
+                // Le planning s'ouvre toujours sur le mois en cours (et son année)
+                {
+                    const now = new Date();
+                    state.year = now.getFullYear();
+                    state.month = now.getMonth();
+                    state.presenceDate = makeDateKey(now.getFullYear(), now.getMonth(), now.getDate());
+                }
                 bindGlobalListeners();
                 renderAll();
                 initSupabaseClient();
