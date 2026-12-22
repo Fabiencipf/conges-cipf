@@ -279,6 +279,10 @@
                     <span id="header-cloud-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span> <span id="header-cloud-text">Cloud actif</span>
                 </span>
 
+                <button type="button" id="btn-header-logout" class="inline-flex items-center gap-1 bg-rose-900/60 hover:bg-rose-800/70 border border-rose-500/70 text-rose-200 px-2.5 py-1.5 rounded-xl font-bold transition" title="Fermer ma session">
+                    <span>⏏ Déconnexion</span>
+                </button>
+
                 <button type="button" id="btn-open-cloud-sync" class="inline-flex items-center gap-1.5 bg-emerald-900/60 hover:bg-emerald-800/70 border border-emerald-500/70 text-emerald-200 px-2.5 py-1.5 rounded-xl font-bold transition" title="Configurer la sécurité et la synchronisation Supabase">
                     <span id="btn-cloud-sync-label">✅ Connecté · Cloud</span>
                 </button>
@@ -307,9 +311,6 @@
                 </button>
                 <input type="file" id="input-import-json" accept="*/*" class="hidden">
 
-                <button type="button" id="btn-reset-demo" class="admin-only inline-block bg-rose-600/90 hover:bg-rose-600 text-white px-2.5 py-1.5 rounded-xl font-medium transition" title="Réinitialiser les données par défaut">
-                    RAZ
-                </button>
             </div>
         </div>
     </header>
@@ -325,6 +326,10 @@
                     <label for="active-emp-select" class="text-xs font-semibold text-slate-500">Collaborateur :</label>
                     <select id="active-emp-select" class="flex-1 sm:flex-initial bg-slate-100 hover:bg-slate-200/70 border border-slate-300 rounded-xl px-2.5 py-1.5 sm:py-1 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer"><option value="emp_1">Collaborateur 1</option><option value="emp_2">Collaborateur 2</option><option value="emp_3" selected="">Collaborateur 3</option><option value="emp_4">Collaborateur 4</option><option value="emp_5">Collaborateur 5</option><option value="emp_1796916252229">Collaborateur 6</option><option value="emp_1796916279437">Collaborateur 7</option><option value="emp_1796916296173">Collaborateur 8</option><option value="emp_1796916328173">Collaborateur 9</option><option value="emp_1796916388573">Collaborateur 10</option><option value="emp_1796916419926">Collaborateur 11</option></select>
                     <span id="emp-schedule-pill" class="hidden md:inline-block text-[11px] font-medium bg-blue-50 text-blue-800 border border-blue-200 px-2.5 py-0.5 rounded-lg">34,2 h / sem. (90%)</span>
+                    <button type="button" id="btn-ras-month" class="inline-flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold px-2.5 py-1 rounded-xl transition" title="Indiquer que vous n'avez rien à encoder ce mois-ci (l'information apparaît dans l'historique)">
+                        <span id="ras-btn-label">✅ RAS ce mois</span>
+                    </button>
+                    <span id="ras-status" class="hidden text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-lg"></span>
                     <button type="button" id="btn-copy-emp-link" class="hidden sm:inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-semibold px-2.5 py-1 rounded-lg transition" title="Copier le lien personnel ne montrant que la ligne de ce collaborateur">
                         <span>🔗 Lien personnel</span>
                     </button>
@@ -541,6 +546,7 @@
                         <option value="M">⬛ M — Maladie</option>
                         <option value="CC">🟦 CC — Congé de circonstance</option>
                         <option value="F">⬜ F — Jour férié</option>
+                        <option value="RAS">✅ RAS — Rien à encoder ce mois</option>
                         <option value="ERASE">🗑️ Effacer / Vider la journée</option>
                     </select>
                 </div>
@@ -1786,6 +1792,14 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 return state.employees.some(e => e.isSuperAdmin === true) && !isCurrentUserSuperAdmin();
             }
 
+            // La feuille Sécurité & Synchronisation Cloud est réservée au super administrateur
+            // (tant qu'aucun super administrateur n'est défini, elle reste accessible)
+            function canSeeCloudSettings() {
+                if (getCurrentRestrictedEmployee()) return false;
+                if (!state.employees.some(e => e.isSuperAdmin === true)) return true;
+                return isCurrentUserSuperAdmin();
+            }
+
             // L'historique est réservé aux administrateurs
             function canSeeHistory() {
                 return !getCurrentRestrictedEmployee();
@@ -1865,6 +1879,82 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 return ranges.map(([a, b]) => a === b ? fmtHistoryDate(a) : `${fmtHistoryDate(a).slice(0, 5)} → ${fmtHistoryDate(b)}`).join(', ');
             }
 
+            /* ---------------------------------------------------------
+               RAS : le collaborateur indique qu'il n'a rien à encoder ce mois-ci
+            ---------------------------------------------------------- */
+            function rasKey() { return `${state.year}-${String(state.month + 1).padStart(2, '0')}`; }
+            function rasMonthLabel() { return new Date(state.year, state.month, 1).toLocaleDateString('fr-BE', { month: 'long', year: 'numeric' }); }
+            function monthHasActivity(empId, ym) {
+                const L = (state.leaves && state.leaves[empId]) || {};
+                // Les jours fériés (F, FER) et Noël – Nouvel An (NOEL) ne comptent pas : le RAS reste possible
+                const ignored = (v) => { const t = (v && typeof v === 'object') ? v.type : v; return t === 'FER' || t === 'NOEL' || t === 'F'; };
+                if (Object.keys(L).some(k => k.indexOf(ym + '-') === 0 && L[k] && !ignored(L[k]))) return true;
+                return (state.overtimeLogs || []).some(l => String(l.empId) === String(empId) && String(l.date || '').indexOf(ym + '-') === 0);
+            }
+            // Un RAS n'est valable que tant que rien n'est encodé dans le mois
+            function getValidRas(empId, ym) {
+                const r = state.ras && state.ras[empId] && state.ras[empId][ym];
+                return (r && !monthHasActivity(empId, ym)) ? r : null;
+            }
+            function canSetRas(emp) {
+                if (!emp) return false;
+                if (!supabaseUser) return true;
+                return getMyEmployees().some(e => e.id === emp.id);
+            }
+            function rasBadgeHtml(empId) {
+                return getValidRas(empId, rasKey()) ? ' <span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-[9px] font-extrabold align-middle" title="RAS : rien à encoder ce mois-ci">RAS</span>' : '';
+            }
+            function updateRasUI() {
+                const btn = document.getElementById('btn-ras-month');
+                const stat = document.getElementById('ras-status');
+                if (!btn || !stat) return;
+                const emp = state.employees.find(e => e.id === state.selectedEmployeeId);
+                const ym = rasKey();
+                const ok = canSetRas(emp);
+                const r = emp ? getValidRas(emp.id, ym) : null;
+                btn.classList.toggle('hidden', !ok);
+                const lab = document.getElementById('ras-btn-label');
+                if (lab) lab.textContent = r ? '↩ Annuler le RAS' : '✅ RAS ce mois';
+                btn.className = 'inline-flex items-center gap-1 text-white text-[11px] font-bold px-2.5 py-1 rounded-xl transition ' + (ok ? '' : 'hidden ') + (r ? 'bg-slate-500 hover:bg-slate-400' : 'bg-emerald-600 hover:bg-emerald-500');
+                if (r) {
+                    stat.textContent = `✅ RAS enregistré (${rasMonthLabel()})`;
+                    stat.classList.remove('hidden');
+                } else {
+                    stat.classList.add('hidden');
+                }
+            }
+            function toggleRas() {
+                const emp = state.employees.find(e => e.id === state.selectedEmployeeId);
+                if (!emp || !canSetRas(emp)) return;
+                const ym = rasKey();
+                const label = rasMonthLabel();
+                if (getValidRas(emp.id, ym)) {
+                    showConfirmDialog('Annuler le RAS ?', `Le RAS de ${label} sera retiré pour ${emp.name}.`, () => {
+                        if (state.ras && state.ras[emp.id]) delete state.ras[emp.id][ym];
+                        appendHistory([mkEntry({ k: 'R', a: 'del', e: String(emp.id), n: emp.name, d: ym, x: label })]);
+                        saveState();
+                        updateRasUI();
+                        renderCalendar();
+                        showToast('RAS annulé.');
+                    });
+                    return;
+                }
+                if (monthHasActivity(emp.id, ym)) {
+                    showToast(`Des congés ou heures sup. sont déjà encodés en ${label} : le RAS n'est pas nécessaire.`);
+                    return;
+                }
+                showConfirmDialog('Confirmer le RAS ?', `Confirmer qu'il n'y a rien à encoder en ${label} pour ${emp.name} ? L'information apparaîtra dans l'historique.`, () => {
+                    if (!state.ras || typeof state.ras !== 'object') state.ras = {};
+                    if (!state.ras[emp.id]) state.ras[emp.id] = {};
+                    state.ras[emp.id][ym] = { ts: new Date().toISOString(), by: currentActorEmail() };
+                    appendHistory([mkEntry({ k: 'R', a: 'add', e: String(emp.id), n: emp.name, d: ym, x: label })]);
+                    saveState();
+                    updateRasUI();
+                    renderCalendar();
+                    showToast(`✅ RAS enregistré pour ${label}.`);
+                });
+            }
+
             function describeHistoryGroup(g) {
                 const it = g.items[0];
                 const lab = (code) => (LEAVE_TYPES[code] ? `${code} · ${LEAVE_TYPES[code].label}` : String(code));
@@ -1882,6 +1972,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     return { action: it.a === 'add' ? 'Heures sup. ajoutées' : 'Heures sup. supprimées', detail: `${range} · +${formatHours(sumH)}` };
                 }
                 if (it.k === 'S') return { action: 'Équipe & Quotas modifiés', detail: it.x || '' };
+                if (it.k === 'R') return { action: it.a === 'del' ? '↩ RAS annulé' : '✅ RAS : rien à encoder', detail: `Mois : ${it.x || it.d || ''}` };
                 if (it.k === 'H') {
                     return { action: it.a === 'add' ? 'Jour férié ajouté' : 'Jour férié supprimé', detail: `${it.d ? fmtHistoryDate(it.d) : ''} · ${it.x || ''}` };
                 }
@@ -2132,6 +2223,8 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 const settingsBtn = document.getElementById('btn-open-settings');
                 if (settingsBtn) settingsBtn.classList.toggle('hidden', !!restrictedEmp);
                 document.body.classList.toggle('role-restricted', !!restrictedEmp);
+                const cloudCfgBtn = document.getElementById('btn-open-cloud-sync');
+                if (cloudCfgBtn) cloudCfgBtn.classList.toggle('hidden', !canSeeCloudSettings());
 
                 const kpiCard = (code, label, remH, initH, css) => {
                     const d = bal.avgDay > 0 ? remH / bal.avgDay : 0;
@@ -2189,22 +2282,30 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 if (custChk) custChk.checked = !!state.useCustomHours;
             }
 
+            const RAS_TOOL_INFO = { code: 'RAS', label: 'Rien à encoder', css: 'bg-emerald-600 text-white' };
+
             function setActiveTool(toolCode) {
                 state.activeTool = toolCode;
                 const mob = document.getElementById('mobile-tool-select');
                 if (mob && mob.value !== toolCode) mob.value = toolCode;
                 renderControls();
                 saveState(true);
+                // L'outil RAS : sélectionner la puce lance directement la validation du mois
+                if (toolCode === 'RAS') toggleRas();
             }
 
             function renderControls() {
                 // Le jour Noël–Nouvel An n'est pas accessible aux collaborateurs (administrateurs uniquement)
                 const noelHidden = !!getCurrentRestrictedEmployee();
                 if (noelHidden && state.activeTool === 'NOEL') state.activeTool = 'V20';
+                const rasEmp = state.employees.find(e => e.id === state.selectedEmployeeId);
+                const rasAllowed = canSetRas(rasEmp);
+                if (!rasAllowed && state.activeTool === 'RAS') state.activeTool = 'V20';
                 const mobSel = document.getElementById('mobile-tool-select');
                 if (mobSel) {
                     [...mobSel.options].forEach(o => {
                         if (o.value === 'NOEL') { o.hidden = noelHidden; o.disabled = noelHidden; }
+                        if (o.value === 'RAS') { o.hidden = !rasAllowed; o.disabled = !rasAllowed; }
                     });
                 }
                 if (mobSel && mobSel.value !== state.activeTool) {
@@ -2245,13 +2346,13 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                             label: 'AUTRES :',
                             boxCss: 'bg-slate-100/80 border-slate-300',
                             labelCss: 'text-slate-700',
-                            tools: ['HS', 'M', 'CC', 'F', 'ERASE']
+                            tools: ['HS', 'M', 'CC', 'F', 'RAS', 'ERASE']
                         }
                     ];
 
                     toolCont.innerHTML = groups.map(group => {
-                        const btnsHtml = group.tools.filter(code => !(noelHidden && code === 'NOEL')).map(code => {
-                            const info = LEAVE_TYPES[code];
+                        const btnsHtml = group.tools.filter(code => !(noelHidden && code === 'NOEL') && !(code === 'RAS' && !rasAllowed)).map(code => {
+                            const info = code === 'RAS' ? RAS_TOOL_INFO : LEAVE_TYPES[code];
                             const isAct = state.activeTool === code;
                             const label = code === 'ERASE' ? '🗑️ Effacer' : `${code}<span class="font-semibold text-[10px]"> · ${info.label}</span>`;
                             const css = code === 'ERASE' ? 'bg-white text-slate-700 border border-slate-300 hover:bg-rose-50 hover:text-rose-700' : info.css;
@@ -2274,7 +2375,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     if (state.activeTool === 'ERASE') {
                         banner.textContent = 'Outil actif : Effacer la journée';
                     } else {
-                        const info = LEAVE_TYPES[state.activeTool] || { code: state.activeTool, label: state.activeTool };
+                        const info = state.activeTool === 'RAS' ? RAS_TOOL_INFO : (LEAVE_TYPES[state.activeTool] || { code: state.activeTool, label: state.activeTool });
                         banner.textContent = `Outil actif : ${info.code} — ${info.label}`;
                     }
                 }
@@ -2299,6 +2400,12 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 if (!state.leaves[empId]) state.leaves[empId] = {};
 
                 const tool = state.activeTool || 'V20';
+
+                // L'outil RAS ne pose rien dans une case
+                if (tool === 'RAS') {
+                    showThrottledToast('L\'outil RAS est actif : choisissez un autre outil (V20, FER…) pour encoder une case.');
+                    return;
+                }
 
                 // Noël–Nouvel An : réservé aux administrateurs (pose, modification et suppression)
                 if (getCurrentRestrictedEmployee()) {
@@ -2411,6 +2518,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
             }
 
             function renderCalendar() {
+                updateRasUI();
                 const year = state.year;
                 const month = state.month;
                 const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -2438,7 +2546,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
 
                     tbody.innerHTML = visibleEmps.map(emp => {
                         const isUnlocked = (emp.id === state.selectedEmployeeId);
-                        let row = `<tr class="${isUnlocked ? 'bg-blue-50/30' : 'hover:bg-slate-50 opacity-80'}"><td data-select-emp="${emp.id}" class="py-2 px-3 font-bold sticky left-0 z-10 ${restrictedEmp ? 'cursor-pointer' : 'cursor-default'} ${isUnlocked ? 'bg-blue-50 text-blue-950 border-l-4 border-l-blue-600' : 'bg-white text-slate-600 hover:text-slate-900'}" title="${isUnlocked ? 'Ligne déverrouillée (modifiable)' : (restrictedEmp ? 'Cliquer pour déverrouiller cette ligne' : 'Ligne verrouillée : sélectionnez le collaborateur dans le menu déroulant au-dessus du planning')}">${isUnlocked ? '🔓' : '🔒'} ${emp.name}</td>`;
+                        let row = `<tr class="${isUnlocked ? 'bg-blue-50/30' : 'hover:bg-slate-50 opacity-80'}"><td data-select-emp="${emp.id}" class="py-2 px-3 font-bold sticky left-0 z-10 ${restrictedEmp ? 'cursor-pointer' : 'cursor-default'} ${isUnlocked ? 'bg-blue-50 text-blue-950 border-l-4 border-l-blue-600' : 'bg-white text-slate-600 hover:text-slate-900'}" title="${isUnlocked ? 'Ligne déverrouillée (modifiable)' : (restrictedEmp ? 'Cliquer pour déverrouiller cette ligne' : 'Ligne verrouillée : sélectionnez le collaborateur dans le menu déroulant au-dessus du planning')}">${isUnlocked ? '🔓' : '🔒'} ${emp.name}${rasBadgeHtml(emp.id)}</td>`;
                         for (let d = 1; d <= daysInMonth; d++) {
                             const dKey = makeDateKey(year, month, d);
                             const dt = new Date(year, month, d);
@@ -3271,6 +3379,8 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     if (cloudSyncLabel) cloudSyncLabel.textContent = '🔒 Sécurité & Cloud';
                 }
 
+                if (cloudSyncBtn) cloudSyncBtn.classList.toggle('hidden', !canSeeCloudSettings());
+
                 if (pinBadge) {
                     if (state.teamAccessHash) {
                         pinBadge.textContent = 'Actif';
@@ -3283,6 +3393,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
             }
 
             function openCloudSyncModal() {
+                if (!canSeeCloudSettings()) { showToast('Réservé au super administrateur.'); return; }
                 updateCloudStatusUI();
                 const modal = document.getElementById('cloud-sync-modal');
                 if (!modal) return;
@@ -3452,6 +3563,10 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                             const myIds = getMyEmployees().map(e => String(e.id));
                             myIds.forEach(id => {
                                 merged.leaves[id] = (state.leaves && state.leaves[id]) ? state.leaves[id] : {};
+                            });
+                            if (!merged.ras || typeof merged.ras !== 'object') merged.ras = {};
+                            myIds.forEach(id => {
+                                merged.ras[id] = (state.ras && state.ras[id]) ? state.ras[id] : {};
                             });
                             const othersLogs = (Array.isArray(merged.overtimeLogs) ? merged.overtimeLogs : [])
                                 .filter(l => !myIds.includes(String(l.empId)));
@@ -3788,6 +3903,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
 
                 // Modale Équipe & Quotas
                 document.getElementById('btn-open-settings').addEventListener('click', openSettingsModal);
+                document.getElementById('btn-ras-month').addEventListener('click', toggleRas);
 
                 // Boutons Cloud / Supabase
                 document.getElementById('btn-open-cloud-sync').addEventListener('click', openCloudSyncModal);
@@ -3797,6 +3913,8 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 document.getElementById('btn-cloud-open-login').addEventListener('click', () => { closeCloudSyncModal(); openAuthModal(); });
                 document.getElementById('btn-cloud-push-now').addEventListener('click', () => pushStateToSupabase(true));
                 document.getElementById('btn-cloud-pull-now').addEventListener('click', () => pullLatestFromSupabase(true));
+                const headerLogout = document.getElementById('btn-header-logout');
+                if (headerLogout) headerLogout.addEventListener('click', () => document.getElementById('btn-cloud-signout').click());
                 document.getElementById('btn-cloud-signout').addEventListener('click', async () => {
                     if (supabaseClient) {
                         try { await supabaseClient.auth.signOut(); } catch (e) {}
@@ -4026,20 +4144,6 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     e.target.value = '';
                 });
 
-                // Réinitialisation vers les données préchargées d'origine
-                document.getElementById('btn-reset-demo').addEventListener('click', () => {
-                    if (getCurrentRestrictedEmployee()) return;
-                    showConfirmDialog(
-                        'Réinitialiser les données locales ?',
-                        'Toutes vos modifications non exportées seront remplacées par les données initiales préchargées (11 collaborateurs, fériés 2025-2029 et congés de Noël 2026).',
-                        () => {
-                            try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
-                            loadState();
-                            renderAll();
-                            showToast('Données initiales restaurées.');
-                        }
-                    );
-                });
             }
 
             function renderAll() {
