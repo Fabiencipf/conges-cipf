@@ -329,6 +329,10 @@
                     <button type="button" id="btn-ras-month" class="inline-flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold px-2.5 py-1 rounded-xl transition" title="Indiquer que vous n'avez rien à encoder ce mois-ci (l'information apparaît dans l'historique)">
                         <span id="ras-btn-label">✅ RAS ce mois</span>
                     </button>
+                    <button type="button" id="btn-lock-month" class="hidden inline-flex items-center gap-1 bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold px-2.5 py-1 rounded-xl transition" title="Réservé aux administrateurs : bloque le mois après l'envoi des prestations au secrétariat social">
+                        <span id="lock-btn-label">📤 Prestations envoyées : bloquer le mois</span>
+                    </button>
+                    <span id="lock-status" class="hidden text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-300 px-2 py-0.5 rounded-lg"></span>
                     <button type="button" id="btn-unlock-months" class="hidden inline-flex items-center gap-1 bg-amber-500 hover:bg-amber-400 text-white text-[11px] font-bold px-2.5 py-1 rounded-xl transition" title="Réservé au super administrateur : autorise l'encodage des mois clos jusqu'au reverrouillage manuel">
                         <span id="unlock-btn-label">🔓 Débloquer les mois clos</span>
                     </button>
@@ -1068,6 +1072,20 @@
                         <select id="summary-detail-emp-select" class="bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer"></select>
                     </div>
                     <div id="summary-detail-stats" class="text-xs font-bold text-slate-700 bg-white border border-slate-200 px-3 py-1 rounded-lg"></div>
+                </div>
+
+                <!-- Prises mois par mois : V20, V4, RV20, RV4 -->
+                <div id="summary-monthly" class="bg-white border border-slate-200 rounded-xl p-3 space-y-3" style="-webkit-print-color-adjust:exact;print-color-adjust:exact">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div id="sm-title" class="text-xs font-extrabold text-slate-800">📊 Prises mois par mois</div>
+                        <div class="inline-flex rounded-lg bg-slate-200 p-0.5 text-[11px] font-bold no-print">
+                            <button type="button" id="sm-unit-days" class="px-2.5 py-1 rounded-md">Jours</button>
+                            <button type="button" id="sm-unit-hours" class="px-2.5 py-1 rounded-md">Heures</button>
+                        </div>
+                    </div>
+                    <div id="sm-legend" class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold"></div>
+                    <div id="sm-bars"></div>
+                    <div class="overflow-x-auto"><table id="sm-grid" class="w-full text-xs border-collapse"></table></div>
                 </div>
 
                 <div class="overflow-x-auto bg-white border border-slate-200 rounded-xl">
@@ -1968,13 +1986,75 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 const d = parseDateKey(dateKey);
                 return isMonthLockedForMe(d.getFullYear(), d.getMonth());
             }
-            // Vrai (et message) si l'action touche un code verrouillé dans un mois clos
+            /* Blocage manuel du mois (prestations envoyées au secrétariat social) :
+               posé et levé par les administrateurs ; il interdit V20, V4, FER, RV20, RV4 et F aux collaborateurs. */
+            const MANUAL_LOCKED_CODES = ['V20', 'V4', 'FER', 'RV20', 'RV4', 'F'];
+            const MANUAL_LOCK_MSG = 'Les prestations de ce mois ont été envoyées au secrétariat social : le planning est bloqué. Contactez un administrateur.';
+            function monthKeyOf(y, m) { return `${y}-${String(m + 1).padStart(2, '0')}`; }
+            function getMonthLock(y, m) { return (state.monthLocks && state.monthLocks[monthKeyOf(y, m)]) || null; }
+            function canManageMonthLock() { return !getCurrentRestrictedEmployee(); }
+            function dateKeyManualLocked(dateKey) {
+                const d = parseDateKey(dateKey);
+                return !!getMonthLock(d.getFullYear(), d.getMonth()) && !canManageMonthLock();
+            }
+
+            // Vrai (et message) si l'action touche un code verrouillé dans un mois clos ou bloqué manuellement
             function blockedByClosure(dateKey, existingType, tool) {
-                if (!dateKeyLocked(dateKey)) return false;
-                const touchesLocked = LOCKED_CODES.includes(tool) || LOCKED_CODES.includes(existingType);
-                if (!touchesLocked) return false;
-                showThrottledToast(CLOSED_MSG);
-                return true;
+                if (dateKeyLocked(dateKey)) {
+                    const touchesLocked = LOCKED_CODES.includes(tool) || LOCKED_CODES.includes(existingType);
+                    if (touchesLocked) {
+                        showThrottledToast(CLOSED_MSG);
+                        return true;
+                    }
+                }
+                if (dateKeyManualLocked(dateKey)) {
+                    const touches = MANUAL_LOCKED_CODES.includes(tool) || MANUAL_LOCKED_CODES.includes(existingType);
+                    if (touches) {
+                        showThrottledToast(MANUAL_LOCK_MSG);
+                        return true;
+                    }
+                }
+                return false;
+            }
+            function updateMonthLockUI() {
+                const btn = document.getElementById('btn-lock-month');
+                const st = document.getElementById('lock-status');
+                if (!btn || !st) return;
+                const lk = getMonthLock(state.year, state.month);
+                btn.classList.toggle('hidden', !canManageMonthLock());
+                const lab = document.getElementById('lock-btn-label');
+                if (lab) lab.textContent = lk ? '🔓 Débloquer le mois' : '📤 Prestations envoyées : bloquer le mois';
+                btn.className = 'inline-flex items-center gap-1 text-white text-[11px] font-bold px-2.5 py-1 rounded-xl transition ' + (canManageMonthLock() ? '' : 'hidden ') + (lk ? 'bg-slate-500 hover:bg-slate-400' : 'bg-rose-600 hover:bg-rose-500');
+                if (lk) {
+                    st.textContent = `📤 Mois bloqué : prestations envoyées${canManageMonthLock() ? '' : ' (V20, V4, FER, RV20, RV4, F)'}`;
+                    st.classList.remove('hidden');
+                } else {
+                    st.classList.add('hidden');
+                }
+            }
+            function toggleMonthLock() {
+                if (!canManageMonthLock()) return;
+                const y = state.year, m = state.month;
+                const label = new Date(y, m, 1).toLocaleDateString('fr-BE', { month: 'long', year: 'numeric' });
+                if (!state.monthLocks || typeof state.monthLocks !== 'object') state.monthLocks = {};
+                const key = monthKeyOf(y, m);
+                if (state.monthLocks[key]) {
+                    showConfirmDialog('Débloquer le mois ?', `Les collaborateurs pourront de nouveau modifier V20, V4, FER, RV20, RV4 et F en ${label}.`, () => {
+                        delete state.monthLocks[key];
+                        appendHistory([mkEntry({ k: 'K', a: 'del', e: '', n: '', d: key, x: label })]);
+                        saveState();
+                        renderAll();
+                        showToast(`Mois de ${label} débloqué.`);
+                    });
+                    return;
+                }
+                showConfirmDialog('Bloquer le mois ?', `Confirmer que les prestations de ${label} ont été envoyées au secrétariat social ? Les collaborateurs ne pourront plus modifier V20, V4, FER, RV20, RV4 et F ce mois-là. Les administrateurs peuvent débloquer à tout moment.`, () => {
+                    state.monthLocks[key] = { ts: new Date().toISOString(), by: currentActorEmail() };
+                    appendHistory([mkEntry({ k: 'K', a: 'add', e: '', n: '', d: key, x: label })]);
+                    saveState();
+                    renderAll();
+                    showToast(`📤 Mois de ${label} bloqué.`);
+                });
             }
             function canToggleUnlock() {
                 return state.employees.some(e => e.isSuperAdmin === true) && isCurrentUserSuperAdmin();
@@ -2235,6 +2315,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     return { action: it.a === 'add' ? 'Heures sup. ajoutées' : 'Heures sup. supprimées', detail: `${range} · +${formatHM(sumH)}` };
                 }
                 if (it.k === 'S') return { action: 'Équipe & Quotas modifiés', detail: it.x || '' };
+                if (it.k === 'K') return { action: it.a === 'del' ? '🔓 Mois débloqué' : '📤 Mois bloqué (prestations envoyées)', detail: `Mois : ${it.x || it.d || ''}` };
                 if (it.k === 'U') return { action: it.a === 'del' ? '🔒 Mois clos reverrouillés' : '🔓 Mois clos débloqués', detail: it.x || '' };
                 if (it.k === 'R') return { action: it.a === 'del' ? '↩ RAS annulé' : '✅ RAS : rien à encoder', detail: `Mois : ${it.x || it.d || ''}` };
                 if (it.k === 'H') {
@@ -2597,7 +2678,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 const mTabs = document.getElementById('month-tabs');
                 if (mTabs) {
                     mTabs.innerHTML = MONTHS_SHORT.map((m, idx) =>
-                        `<button type="button" data-month="${idx}" class="px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition ${idx === state.month ? 'bg-blue-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">${isMonthLockedForMe(state.year, idx) ? '🔒 ' : ''}${m}</button>`
+                        `<button type="button" data-month="${idx}" class="px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition ${idx === state.month ? 'bg-blue-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">${isMonthLockedForMe(state.year, idx) ? '🔒 ' : (getMonthLock(state.year, idx) ? '📤 ' : '')}${m}</button>`
                     ).join('');
                     mTabs.querySelectorAll('[data-month]').forEach(btn => {
                         btn.onclick = () => {
@@ -2825,6 +2906,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 }
                 updateRasUI();
                 updateUnlockUI();
+                updateMonthLockUI();
                 const year = state.year;
                 const month = state.month;
                 const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -3344,7 +3426,79 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 }
             }
 
+            /* ---------------------------------------------------------
+               PRISES MOIS PAR MOIS (V20, V4, RV20, RV4) : barres empilées + grille
+            ---------------------------------------------------------- */
+            let smUnit = 'days';
+            function renderSummaryMonthly(empId, year) {
+                const box = document.getElementById('summary-monthly');
+                const emp = state.employees.find(e => e.id === empId);
+                if (!box || !emp) return;
+                const avgDay = getEmpAverageDailyHours(emp) || 7.6;
+                const taken = PART_CODES.map(() => Array(12).fill(0));
+                const L = (state.leaves && state.leaves[emp.id]) || {};
+                Object.entries(L).forEach(([k, e]) => {
+                    if (!k.startsWith(String(year) + '-') || !e) return;
+                    const m = Number(k.slice(5, 7)) - 1;
+                    getEntryParts(e).forEach(pt => {
+                        const i = PART_CODES.indexOf(pt.type);
+                        if (i >= 0) taken[i][m] += pt.hours;
+                    });
+                });
+                const days = smUnit === 'days';
+                const conv = (h) => days ? h / avgDay : h;
+                const fmt = (h) => days ? formatDays(Math.round(conv(h) * 100) / 100) : formatHours(Math.round(h * 100) / 100);
+                const monthTot = Array.from({ length: 12 }, (_, m) => taken.reduce((sm, row) => sm + row[m], 0));
+                const maxTot = Math.max(1, ...monthTot);
+                const now = new Date();
+                const curM = (now.getFullYear() === year) ? now.getMonth() : -1;
+
+                document.getElementById('sm-title').textContent = `📊 Prises mois par mois : ${emp.name} (${year})`;
+                const on = 'bg-blue-600 text-white', off = 'text-slate-700 hover:bg-white';
+                const bd = document.getElementById('sm-unit-days'), bh = document.getElementById('sm-unit-hours');
+                bd.className = `px-2.5 py-1 rounded-md transition ${days ? on : off}`;
+                bh.className = `px-2.5 py-1 rounded-md transition ${days ? off : on}`;
+                bd.onclick = () => { smUnit = 'days'; renderSummaryMonthly(empId, year); };
+                bh.onclick = () => { smUnit = 'hours'; renderSummaryMonthly(empId, year); };
+
+                document.getElementById('sm-legend').innerHTML = PART_CODES.map(c => `<span class="px-2 py-0.5 rounded ${LEAVE_TYPES[c].css}">${c} · ${LEAVE_TYPES[c].label}</span>`).join('');
+
+                // Barres empilées
+                const CH = 110;
+                document.getElementById('sm-bars').innerHTML = `<div class="grid grid-cols-12 gap-1.5 items-end">${Array.from({ length: 12 }, (_, m) => {
+                    const segs = PART_CODES.map((c, i) => ({ c, h: taken[i][m] })).filter(x => x.h > 0.004);
+                    const detail = segs.length ? segs.map(x => `${x.c} ${fmt(x.h)}`).join(' · ') : 'Rien de pris';
+                    const segHtml = segs.map(x => `<div class="${LEAVE_TYPES[x.c].css} w-full" style="height:${Math.max(3, Math.round(x.h / maxTot * CH))}px" title="${x.c} ${fmt(x.h)}"></div>`).join('');
+                    return `<button type="button" data-sm-month="${m}" class="group flex flex-col items-center justify-end gap-1 rounded-lg px-0.5 pt-1 pb-0.5 hover:bg-slate-100 ${m === curM ? 'ring-2 ring-blue-500' : ''}" title="${MONTHS_SHORT[m]} ${year} : ${detail} (cliquer pour ouvrir le planning)">
+                        <span class="text-[10px] font-extrabold ${monthTot[m] > 0 ? 'text-slate-800' : 'text-slate-300'}">${monthTot[m] > 0 ? fmt(monthTot[m]) : '·'}</span>
+                        <div class="flex flex-col-reverse w-full max-w-[34px] rounded-md overflow-hidden" style="min-height:${CH}px;justify-content:flex-start">${segHtml}</div>
+                        <span class="text-[10px] font-bold ${m === curM ? 'text-blue-700' : 'text-slate-600'}">${MONTHS_SHORT[m]}</span>
+                    </button>`;
+                }).join('')}</div>`;
+                document.querySelectorAll('#sm-bars [data-sm-month]').forEach(b => b.onclick = () => {
+                    state.year = year;
+                    state.month = Number(b.dataset.smMonth);
+                    saveState();
+                    switchTab('planning');
+                    renderAll();
+                });
+
+                // Grille : 4 lignes x 12 mois + total + reste
+                const bal = calculateEmployeeBalances(emp, year);
+                const heat = (h, max) => h > 0.004 ? `background:rgba(37,99,235,${(0.12 + 0.55 * (h / (max || 1))).toFixed(2)})` : '';
+                const rowMax = taken.map(r => Math.max(0, ...r));
+                const head = `<tr class="text-slate-600 font-bold"><th class="py-1.5 px-2 text-left"></th>${MONTHS_SHORT.map((m, i) => `<th class="py-1.5 px-1 text-center ${i === curM ? 'text-blue-700' : ''}">${m}</th>`).join('')}<th class="py-1.5 px-2 text-center bg-slate-100">Total pris</th><th class="py-1.5 px-2 text-center bg-emerald-50">Reste</th></tr>`;
+                const rows = PART_CODES.map((c, i) => {
+                    const tot = taken[i].reduce((sm, h) => sm + h, 0);
+                    const rem = bal.rem[c];
+                    return `<tr class="border-t border-slate-100"><td class="py-1.5 px-2"><span class="px-2 py-0.5 rounded text-[10px] font-extrabold ${LEAVE_TYPES[c].css}">${c}</span></td>${taken[i].map(h => `<td class="py-1.5 px-1 text-center font-bold ${h > 0.004 ? 'text-slate-900' : 'text-slate-300'}" style="${heat(h, rowMax[i])}">${h > 0.004 ? fmt(h) : '·'}</td>`).join('')}<td class="py-1.5 px-2 text-center font-extrabold bg-slate-50">${fmt(tot)}</td><td class="py-1.5 px-2 text-center font-extrabold ${rem < -0.005 ? 'text-rose-600' : 'text-emerald-700'} bg-emerald-50/60">${fmt(rem)}</td></tr>`;
+                }).join('');
+                const totRow = `<tr class="border-t-2 border-slate-300 font-extrabold"><td class="py-1.5 px-2 text-slate-700">Total</td>${monthTot.map(h => `<td class="py-1.5 px-1 text-center ${h > 0.004 ? 'text-blue-800' : 'text-slate-300'}">${h > 0.004 ? fmt(h) : '·'}</td>`).join('')}<td class="py-1.5 px-2 text-center bg-slate-100">${fmt(monthTot.reduce((sm, h) => sm + h, 0))}</td><td class="py-1.5 px-2 text-center bg-emerald-50">${fmt(PART_CODES.reduce((sm, c) => sm + bal.rem[c], 0))}</td></tr>`;
+                document.getElementById('sm-grid').innerHTML = head + rows + totRow;
+            }
+
             function renderSummaryDetail(empId, year) {
+                renderSummaryMonthly(empId, year);
                 const detailTbody = document.getElementById('summary-detail-tbody');
                 const statsEl = document.getElementById('summary-detail-stats');
                 if (!detailTbody) return;
@@ -4258,6 +4412,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 document.getElementById('part-modal-cancel').addEventListener('click', closePartModal);
                 document.getElementById('part-modal-delete').addEventListener('click', partDelete);
                 document.getElementById('btn-unlock-months').addEventListener('click', toggleUnlockMonths);
+                document.getElementById('btn-lock-month').addEventListener('click', toggleMonthLock);
 
                 // Boutons Cloud / Supabase
                 document.getElementById('btn-open-cloud-sync').addEventListener('click', openCloudSyncModal);
