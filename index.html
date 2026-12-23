@@ -249,6 +249,9 @@
                         <span>Historique</span>
                         <span id="tab-history-badge" title="Modifications pas encore cochées comme lues" class="bg-slate-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">0</span>
                     </button>
+                    <button type="button" id="tab-btn-vacations" class="hidden px-3 py-1.5 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 font-bold hover:bg-white transition flex items-center gap-1.5">
+                        <span>📊 Vacances</span>
+                    </button>
                     <button type="button" id="tab-btn-presence" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 font-bold hover:bg-white transition flex items-center gap-1.5">
                         <span>Présents</span>
                         <span id="tab-presence-badge" class="bg-blue-800 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">9/11</span>
@@ -940,6 +943,38 @@
     <!-- =========================================================
          6. VUE PRINCIPALE 4 : ONGLET FEUILLE DE PRÉSENCE
     ========================================================== -->
+    <!-- =========================================================
+         ONGLET NIVEAU DES VACANCES (super administrateur)
+    ========================================================== -->
+    <main id="view-vacations" class="hidden flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-5 py-3">
+        <div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden" style="-webkit-print-color-adjust:exact;print-color-adjust:exact">
+            <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 bg-slate-50">
+                <div>
+                    <h2 id="vac-title" class="text-sm font-extrabold text-slate-900">📊 Niveau des vacances</h2>
+                    <p class="text-xs text-slate-500">Pour chaque collaborateur : vacances déjà prises, déjà planifiées à venir, et reste à planifier.</p>
+                </div>
+                <div class="no-print flex flex-wrap items-center gap-2">
+                    <div id="vac-counters" class="inline-flex flex-wrap rounded-lg bg-slate-200 p-0.5 text-[11px] font-bold"></div>
+                    <div class="inline-flex rounded-lg bg-slate-200 p-0.5 text-[11px] font-bold">
+                        <button type="button" id="vac-unit-days" class="px-2.5 py-1 rounded-md">Jours</button>
+                        <button type="button" id="vac-unit-hours" class="px-2.5 py-1 rounded-md">Heures</button>
+                    </div>
+                    <select id="vac-sort" class="text-xs font-semibold border border-slate-300 rounded-lg px-2 py-1.5 bg-white">
+                        <option value="team">Ordre de l’équipe</option>
+                        <option value="rest">Reste à planifier (le plus élevé d’abord)</option>
+                        <option value="rate">Taux de consommation (le plus bas d’abord)</option>
+                    </select>
+                    <button type="button" data-action="print-tab" class="no-print inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition">🖨️ Imprimer cet onglet</button>
+                </div>
+            </div>
+            <div class="p-4 space-y-3">
+                <div id="vac-legend" class="flex flex-wrap items-center gap-2 text-[11px] font-bold"></div>
+                <div id="vac-chart" class="space-y-1.5"></div>
+                <p id="vac-note" class="text-[11px] text-slate-500"></p>
+            </div>
+        </div>
+    </main>
+
     <!-- =========================================================
          ONGLET HISTORIQUE DES MODIFICATIONS
     ========================================================== -->
@@ -1907,6 +1942,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
             }
 
             function updateHistoryBadge() {
+                updateVacationsTab();
                 const btn = document.getElementById('tab-btn-history');
                 const badge = document.getElementById('tab-history-badge');
                 if (!btn) return;
@@ -3538,8 +3574,126 @@ alter publication supabase_realtime add table public.conges_state;</pre>
             /* ---------------------------------------------------------
                NAVIGATION ENTRE ONGLETS
             ---------------------------------------------------------- */
+            /* ---------------------------------------------------------
+               ONGLET « VACANCES » (super administrateur) : niveau des V20, V4, RV20, RV4
+            ---------------------------------------------------------- */
+            let vacCode = 'ALL', vacUnit = 'days', vacSort = 'team';
+
+            function canSeeVacationsOverview() { return canSeeCloudSettings(); }
+
+            function updateVacationsTab() {
+                const btn = document.getElementById('tab-btn-vacations');
+                if (!btn) return;
+                const allowed = canSeeVacationsOverview();
+                btn.classList.toggle('hidden', !allowed);
+                if (!allowed && state.activeTab === 'vacations') switchTab('planning');
+            }
+
+            function renderVacationsView() {
+                const box = document.getElementById('vac-chart');
+                if (!box) return;
+                const year = state.year;
+                const days = vacUnit === 'days';
+                const codes = vacCode === 'ALL' ? PART_CODES : [vacCode];
+                const now = new Date();
+                const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+                const fmt = (v) => days ? formatDays(round2(v)) : formatHours(round2(v));
+                const short = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
+
+                const rows = [];
+                const noRight = [];
+                state.employees.forEach(emp => {
+                    const bal = calculateEmployeeBalances(emp, year);
+                    const avgDay = bal.avgDay || 7.6;
+                    const conv = (h) => days ? h / avgDay : h;
+                    const past = {}; PART_CODES.forEach(c => { past[c] = 0; });
+                    const L = (state.leaves && state.leaves[emp.id]) || {};
+                    Object.entries(L).forEach(([k, e]) => {
+                        if (!k.startsWith(year + '-') || !e || k > todayKey) return;
+                        getEntryParts(e).forEach(pt => { if (past[pt.type] !== undefined) past[pt.type] += pt.hours; });
+                    });
+                    const per = codes.map(c => {
+                        const init = Math.max(0, bal.init[c] || 0);
+                        const used = Math.max(0, bal.used[c] || 0);
+                        const p = Math.min(past[c], used);
+                        return { c, init, used, past: p, fut: used - p, rem: Math.max(0, init - used) };
+                    });
+                    const sum = (k) => per.reduce((s, x) => s + x[k], 0);
+                    const pastH = conv(sum('past')), futH = conv(sum('fut')), remH = conv(sum('rem'));
+                    const cap = pastH + futH + remH;
+                    if (cap <= 0.004) { noRight.push(emp.name); return; }
+                    rows.push({ emp, per, conv, past: pastH, fut: futH, rem: remH, cap, rate: (pastH + futH) / cap });
+                });
+
+                if (vacSort === 'rest') rows.sort((a, b) => b.rem - a.rem);
+                else if (vacSort === 'rate') rows.sort((a, b) => a.rate - b.rate);
+
+                const on = 'bg-blue-600 text-white', off = 'text-slate-700 hover:bg-white';
+                const cnt = document.getElementById('vac-counters');
+                cnt.innerHTML = [['ALL', 'Tous'], ...PART_CODES.map(c => [c, c])].map(([k, lab]) =>
+                    `<button type="button" data-vac="${k}" class="px-2.5 py-1 rounded-md transition ${vacCode === k ? on : off}">${lab}</button>`).join('');
+                cnt.onclick = (ev) => { const b = ev.target.closest('[data-vac]'); if (!b) return; vacCode = b.dataset.vac; renderVacationsView(); };
+                const bd = document.getElementById('vac-unit-days'), bh = document.getElementById('vac-unit-hours');
+                bd.className = `px-2.5 py-1 rounded-md transition ${days ? on : off}`;
+                bh.className = `px-2.5 py-1 rounded-md transition ${days ? off : on}`;
+                bd.onclick = () => { vacUnit = 'days'; renderVacationsView(); };
+                bh.onclick = () => { vacUnit = 'hours'; renderVacationsView(); };
+                const sortSel = document.getElementById('vac-sort');
+                sortSel.value = vacSort;
+                sortSel.onchange = () => { vacSort = sortSel.value; renderVacationsView(); };
+
+                const label = vacCode === 'ALL' ? 'V20 + V4 + RV20 + RV4' : vacCode;
+                document.getElementById('vac-title').textContent = `📊 Niveau des vacances ${year} : ${label}`;
+                document.getElementById('vac-legend').innerHTML =
+                    '<span class="px-2 py-0.5 rounded bg-blue-600 text-white">Pris à ce jour</span>' +
+                    '<span class="px-2 py-0.5 rounded bg-amber-400 text-amber-950">Planifié à venir</span>' +
+                    '<span class="px-2 py-0.5 rounded bg-emerald-200 text-emerald-900">Reste à planifier</span>';
+
+                if (!rows.length) {
+                    box.innerHTML = '<div class="text-xs text-slate-500 px-2 py-4">Aucun droit de vacances défini pour cette année.</div>';
+                } else {
+                    const CH = 260;
+                    const maxCap = Math.max(0.0001, ...rows.map(r => r.cap));
+                    const firstNames = rows.map(r => r.emp.name.replace(/\s+\d+$/, '').split(' ')[0]);
+                    const labelOf = (r, i) => {
+                        const fn = firstNames[i];
+                        if (firstNames.filter(x => x === fn).length < 2) return fn;
+                        const base = r.emp.name.replace(/\s+\d+$/, '').split(' ');
+                        const tail = r.emp.name.match(/\s+(\d+)$/);
+                        return `${fn} ${base[1] ? base[1][0] + '.' : ''}${tail ? ' ' + tail[1] : ''}`.trim();
+                    };
+                    const seg = (v, r, cls) => {
+                        if (v <= 0.004) return '';
+                        const px = v / maxCap * CH;
+                        return `<div class="${cls} flex items-center justify-center text-[10px] font-extrabold overflow-hidden" style="height:${(v / r.cap * 100).toFixed(2)}%">${px >= 14 ? short(v) : ''}</div>`;
+                    };
+                    const tip = (r) => [r.emp.name,
+                        `Pris à ce jour : ${fmt(r.past)}`, `Planifié à venir : ${fmt(r.fut)}`, `Reste à planifier : ${fmt(r.rem)}`,
+                        `${Math.round(r.rate * 100)} % consommé`,
+                        ...r.per.filter(x => x.init > 0 || x.used > 0).map(x => `${x.c} : ${fmt(r.conv(x.used))} pris sur ${fmt(r.conv(Math.max(x.init, x.used)))}`)].join('\n');
+                    const colsHtml = rows.map(r => `<div class="flex-1 min-w-[42px] flex flex-col items-center justify-end h-full" title="${tip(r).replace(/"/g, '&quot;')}">
+                            <div class="text-[10px] font-extrabold text-emerald-700 mb-0.5 whitespace-nowrap">reste ${short(r.rem)} ${days ? 'j' : 'h'}</div>
+                            <div class="w-full max-w-[60px] flex flex-col-reverse rounded-t-md overflow-hidden" style="height:${Math.max(3, r.cap / maxCap * CH).toFixed(1)}px">${seg(r.past, r, 'bg-blue-600 text-white')}${seg(r.fut, r, 'bg-amber-400 text-amber-950')}${seg(r.rem, r, 'bg-emerald-200 text-emerald-900')}</div>
+                        </div>`).join('');
+                    const namesHtml = rows.map((r, i) => `<div class="flex-1 min-w-[42px] text-center text-[11px] font-bold text-slate-800 truncate" title="${r.emp.name}">${labelOf(r, i)}</div>`).join('');
+                    const pctHtml = rows.map(r => `<div class="flex-1 min-w-[42px] text-center text-[10px] text-slate-500">${Math.round(r.rate * 100)} %</div>`).join('');
+                    box.innerHTML = `<div class="overflow-x-auto"><div style="min-width:${rows.length * 50}px">
+                        <div class="flex items-end gap-2 border-b-2 border-slate-300 px-1" style="height:${CH + 22}px">${colsHtml}</div>
+                        <div class="flex gap-2 px-1 pt-1">${namesHtml}</div>
+                        <div class="flex gap-2 px-1">${pctHtml}</div>
+                    </div></div>`;
+                }
+
+                document.getElementById('vac-note').textContent =
+                    `Toutes les colonnes ont la même échelle (en ${days ? 'jours' : 'heures'}) : plus la colonne est haute, plus la personne dispose de vacances au total (droits de l’année + reports). ` +
+                    `« Pris à ce jour » = congés encodés jusqu’à aujourd’hui (inclus) ; « Planifié à venir » = congés déjà encodés après aujourd’hui ; « Reste à planifier » = solde encore disponible. ` +
+                    `Le pourcentage sous le prénom est la part déjà consommée (pris + planifié). Survolez une colonne pour le détail par compteur.` +
+                    (noRight.length ? ` Sans droit pour ce compteur : ${noRight.join(', ')}.` : '');
+            }
+
             function switchTab(tabName) {
                 if (tabName === 'history' && !canSeeHistory()) tabName = 'planning';
+                if (tabName === 'vacations' && !canSeeVacationsOverview()) tabName = 'planning';
                 state.activeTab = tabName;
                 document.body.dataset.tab = tabName;
                 const views = {
@@ -3548,7 +3702,8 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     overtime: document.getElementById('view-overtime'),
                     holidays: document.getElementById('view-holidays'),
                     presence: document.getElementById('view-presence'),
-                    history: document.getElementById('view-history')
+                    history: document.getElementById('view-history'),
+                    vacations: document.getElementById('view-vacations')
                 };
                 const btns = {
                     planning: document.getElementById('tab-btn-planning'),
@@ -3556,7 +3711,8 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     overtime: document.getElementById('tab-btn-overtime'),
                     holidays: document.getElementById('tab-btn-holidays'),
                     presence: document.getElementById('tab-btn-presence'),
-                    history: document.getElementById('tab-btn-history')
+                    history: document.getElementById('tab-btn-history'),
+                    vacations: document.getElementById('tab-btn-vacations')
                 };
 
                 Object.keys(views).forEach(k => {
@@ -3575,6 +3731,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 if (tabName === 'holidays') renderHolidaysView();
                 if (tabName === 'presence') renderPresenceView();
                 if (tabName === 'history') renderHistoryView();
+                if (tabName === 'vacations') renderVacationsView();
             }
 
             /* ---------------------------------------------------------
@@ -4184,6 +4341,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     saveState();
                     switchTab('presence');
                 });
+                document.getElementById('tab-btn-vacations').addEventListener('click', () => { switchTab('vacations'); });
                 document.getElementById('tab-btn-history').addEventListener('click', () => { switchTab('history'); updateHistoryBadge(); });
                 document.getElementById('history-emp-filter').addEventListener('change', () => renderHistoryView());
                 document.getElementById('btn-clear-history').addEventListener('click', () => {
@@ -4217,7 +4375,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
 
                 function preparePrint() {
                     document.body.dataset.tab = state.activeTab;
-                    const titles = { planning: 'Planning', summary: 'Récapitulatif des congés', overtime: 'Heures supplémentaires & récupérations', history: 'Historique des modifications', holidays: 'Jours fériés', presence: 'Présences' };
+                    const titles = { planning: 'Planning', summary: 'Récapitulatif des congés', overtime: 'Heures supplémentaires & récupérations', history: 'Historique des modifications', vacations: 'Niveau des vacances', holidays: 'Jours fériés', presence: 'Présences' };
                     const stamp = document.getElementById('print-stamp');
                     const periodTxt = (state.activeTab === 'planning') ? `${MONTHS_SHORT[state.month]} ${state.year}` : String(state.year);
                     if (stamp) stamp.textContent = `Gestion des congés – ${titles[state.activeTab] || ''} – ${periodTxt} – imprimé le ${new Date().toLocaleDateString('fr-BE')}`;
