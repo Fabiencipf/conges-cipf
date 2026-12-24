@@ -252,6 +252,9 @@
                     <button type="button" id="tab-btn-vacations" class="hidden px-3 py-1.5 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 font-bold hover:bg-white transition flex items-center gap-1.5">
                         <span>📊 Vacances</span>
                     </button>
+                    <button type="button" id="tab-btn-connections" class="hidden px-3 py-1.5 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 font-bold hover:bg-white transition flex items-center gap-1.5">
+                        <span>🔑 Connexions</span>
+                    </button>
                     <button type="button" id="tab-btn-presence" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 font-bold hover:bg-white transition flex items-center gap-1.5">
                         <span>Présents</span>
                         <span id="tab-presence-badge" class="bg-blue-800 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">9/11</span>
@@ -971,6 +974,31 @@
                 <div id="vac-legend" class="flex flex-wrap items-center gap-2 text-[11px] font-bold"></div>
                 <div id="vac-chart" class="space-y-1.5"></div>
                 <p id="vac-note" class="text-[11px] text-slate-500"></p>
+            </div>
+        </div>
+    </main>
+
+    <!-- =========================================================
+         ONGLET CONNEXIONS (super administrateur)
+    ========================================================== -->
+    <main id="view-connections" class="hidden flex-1 max-w-[1200px] w-full mx-auto px-3 sm:px-5 py-3">
+        <div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+            <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 bg-slate-50">
+                <div>
+                    <h2 class="text-sm font-extrabold text-slate-900">🔑 Connexions à l'application</h2>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Une ligne est enregistrée à la première ouverture de l'application de chaque jour. Les connexions antérieures à cette fonction ne sont pas connues.</p>
+                </div>
+                <button type="button" id="conn-refresh" class="no-print inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition">↻ Actualiser</button>
+            </div>
+            <div class="p-4 space-y-5">
+                <div>
+                    <h3 class="text-xs font-extrabold text-slate-700 uppercase tracking-wide mb-2">Dernière connexion de chaque personne</h3>
+                    <div id="conn-summary" class="overflow-x-auto"></div>
+                </div>
+                <div>
+                    <h3 class="text-xs font-extrabold text-slate-700 uppercase tracking-wide mb-2">Journal récent (60 dernières connexions)</h3>
+                    <div id="conn-log" class="overflow-x-auto max-h-96 overflow-y-auto"></div>
+                </div>
             </div>
         </div>
     </main>
@@ -1943,6 +1971,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
 
             function updateHistoryBadge() {
                 updateVacationsTab();
+                updateConnectionsTab();
                 const btn = document.getElementById('tab-btn-history');
                 const badge = document.getElementById('tab-history-badge');
                 if (!btn) return;
@@ -3691,8 +3720,143 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     (noRight.length ? ` Sans droit pour ce compteur : ${noRight.join(', ')}.` : '');
             }
 
+            /* ---------------------------------------------------------
+               JOURNAL DES CONNEXIONS (super administrateur)
+               Une ligne séparée par personne dans la table conges_state
+               (id = "connexion_<e-mail>") : aucun risque de conflit avec le planning.
+            ---------------------------------------------------------- */
+            const CONN_PREFIX = 'connexion_';
+            let connLoggedDay = '';
+
+            function canSeeConnections() { return canSeeCloudSettings(); }
+
+            function updateConnectionsTab() {
+                const btn = document.getElementById('tab-btn-connections');
+                if (!btn) return;
+                const allowed = canSeeConnections();
+                btn.classList.toggle('hidden', !allowed);
+                if (!allowed && state.activeTab === 'connections') switchTab('planning');
+            }
+
+            function connDayKey(d) {
+                return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+            }
+
+            async function logConnection() {
+                try {
+                    if (!supabaseClient || !supabaseUser || !supabaseUser.email) return;
+                    const email = String(supabaseUser.email).trim().toLowerCase();
+                    const now = new Date();
+                    const today = connDayKey(now);
+                    if (connLoggedDay === today) return;
+                    const id = CONN_PREFIX + email;
+                    const res = await supabaseClient.from(SUPABASE_TABLE).select('payload').eq('id', id).maybeSingle();
+                    const p = (res && res.data && res.data.payload) || {};
+                    const log = Array.isArray(p.log) ? p.log.slice() : [];
+                    const lastTs = log.length ? new Date(log[log.length - 1]) : null;
+                    if (lastTs && connDayKey(lastTs) === today) { connLoggedDay = today; return; }
+                    log.push(now.toISOString());
+                    while (log.length > 200) log.shift();
+                    const emp = state.employees.find(e => e.email && String(e.email).trim().toLowerCase() === email);
+                    const up = await supabaseClient.from(SUPABASE_TABLE).upsert({
+                        id: id,
+                        payload: { email: email, name: emp ? emp.name : '', log: log },
+                        updated_at: now.toISOString()
+                    }, { onConflict: 'id' });
+                    if (!up.error) connLoggedDay = today;
+                } catch (e) {
+                    console.warn('Journal de connexion indisponible :', e);
+                }
+            }
+
+            function connEsc(s) {
+                return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            }
+            function connFmt(d) {
+                return d.toLocaleDateString('fr-BE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' +
+                    d.toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' });
+            }
+
+            async function renderConnectionsView() {
+                const sum = document.getElementById('conn-summary');
+                const logBox = document.getElementById('conn-log');
+                if (!sum || !logBox) return;
+                if (!supabaseClient || !supabaseUser) {
+                    sum.innerHTML = '<p class="text-xs text-slate-500">Connectez-vous au cloud pour afficher les connexions.</p>';
+                    logBox.innerHTML = '';
+                    return;
+                }
+                sum.innerHTML = '<p class="text-xs text-slate-500">Chargement…</p>';
+                let rows = [];
+                try {
+                    const res = await supabaseClient.from(SUPABASE_TABLE).select('id,payload').like('id', CONN_PREFIX + '%');
+                    if (res.error) throw res.error;
+                    rows = res.data || [];
+                } catch (e) {
+                    sum.innerHTML = '<p class="text-xs text-rose-600 font-semibold">Lecture impossible : ' + connEsc(e.message || 'erreur inconnue') + '</p>';
+                    logBox.innerHTML = '';
+                    return;
+                }
+                const byEmail = {};
+                rows.forEach(r => {
+                    const p = r.payload || {};
+                    const em = String(p.email || String(r.id).slice(CONN_PREFIX.length)).trim().toLowerCase();
+                    byEmail[em] = { name: p.name || '', log: (Array.isArray(p.log) ? p.log : []).map(t => new Date(t)).filter(d => !isNaN(d)) };
+                });
+                const now = new Date();
+                const DAY = 86400000;
+                const people = [];
+                const seen = {};
+                state.employees.forEach(e => {
+                    const em = String(e.email || '').trim().toLowerCase();
+                    if (em) seen[em] = true;
+                    const rec = em ? byEmail[em] : null;
+                    people.push({ name: e.name, email: em, log: rec ? rec.log : [] });
+                });
+                Object.keys(byEmail).forEach(em => {
+                    if (!seen[em]) people.push({ name: (byEmail[em].name || em) + ' (hors équipe)', email: em, log: byEmail[em].log });
+                });
+                people.forEach(p => {
+                    p.last = p.log.length ? p.log[p.log.length - 1] : null;
+                    const days = {};
+                    p.log.forEach(d => { if (now - d <= 30 * DAY) days[connDayKey(d)] = true; });
+                    p.days30 = Object.keys(days).length;
+                });
+                people.sort((a, b) => (b.last ? b.last.getTime() : 0) - (a.last ? a.last.getTime() : 0));
+
+                const th = 'px-3 py-2 text-left text-[11px] font-extrabold text-slate-600 uppercase tracking-wide';
+                let h = '<table class="w-full text-xs"><thead class="bg-slate-100"><tr><th class="' + th + '">Collaborateur</th><th class="' + th + '">Dernière connexion</th><th class="' + th + '">Jours de connexion (30 derniers jours)</th><th class="' + th + '">Total enregistré</th></tr></thead><tbody>';
+                people.forEach(p => {
+                    let when = '<span class="text-slate-400 font-semibold">Aucune connexion enregistrée</span>';
+                    if (p.last) {
+                        const ago = Math.floor((new Date(connDayKey(now)) - new Date(connDayKey(p.last))) / DAY);
+                        const agoTxt = ago <= 0 ? 'aujourd\'hui' : (ago === 1 ? 'hier' : 'il y a ' + ago + ' j');
+                        const cls = ago <= 7 ? 'text-emerald-700' : (ago <= 30 ? 'text-slate-700' : 'text-amber-600');
+                        when = '<span class="font-bold ' + cls + '">' + connFmt(p.last) + '</span> <span class="text-slate-400">(' + agoTxt + ')</span>';
+                    }
+                    h += '<tr class="border-t border-slate-100"><td class="px-3 py-2 font-bold text-slate-900">' + connEsc(p.name) + (p.email ? '' : ' <span class="text-[10px] text-slate-400 font-semibold">e-mail non renseigné</span>') + '</td><td class="px-3 py-2">' + when + '</td><td class="px-3 py-2 font-semibold">' + p.days30 + '</td><td class="px-3 py-2 text-slate-500">' + p.log.length + '</td></tr>';
+                });
+                h += '</tbody></table>';
+                sum.innerHTML = h;
+
+                const all = [];
+                people.forEach(p => p.log.forEach(d => all.push({ name: p.name, d: d })));
+                all.sort((a, b) => b.d - a.d);
+                if (!all.length) {
+                    logBox.innerHTML = '<p class="text-xs text-slate-500">Aucune connexion enregistrée pour le moment.</p>';
+                    return;
+                }
+                let l = '<table class="w-full text-xs"><thead class="bg-slate-100 sticky top-0"><tr><th class="' + th + '">Date et heure</th><th class="' + th + '">Collaborateur</th></tr></thead><tbody>';
+                all.slice(0, 60).forEach(x => {
+                    l += '<tr class="border-t border-slate-100"><td class="px-3 py-1.5 text-slate-600">' + connFmt(x.d) + '</td><td class="px-3 py-1.5 font-semibold text-slate-900">' + connEsc(x.name) + '</td></tr>';
+                });
+                l += '</tbody></table>';
+                logBox.innerHTML = l;
+            }
+
             function switchTab(tabName) {
                 if (tabName === 'history' && !canSeeHistory()) tabName = 'planning';
+                if (tabName === 'connections' && !canSeeConnections()) tabName = 'planning';
                 if (tabName === 'vacations' && !canSeeVacationsOverview()) tabName = 'planning';
                 state.activeTab = tabName;
                 document.body.dataset.tab = tabName;
@@ -3703,7 +3867,8 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     holidays: document.getElementById('view-holidays'),
                     presence: document.getElementById('view-presence'),
                     history: document.getElementById('view-history'),
-                    vacations: document.getElementById('view-vacations')
+                    vacations: document.getElementById('view-vacations'),
+                    connections: document.getElementById('view-connections')
                 };
                 const btns = {
                     planning: document.getElementById('tab-btn-planning'),
@@ -3712,7 +3877,8 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     holidays: document.getElementById('tab-btn-holidays'),
                     presence: document.getElementById('tab-btn-presence'),
                     history: document.getElementById('tab-btn-history'),
-                    vacations: document.getElementById('tab-btn-vacations')
+                    vacations: document.getElementById('tab-btn-vacations'),
+                    connections: document.getElementById('tab-btn-connections')
                 };
 
                 Object.keys(views).forEach(k => {
@@ -3732,6 +3898,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 if (tabName === 'presence') renderPresenceView();
                 if (tabName === 'history') renderHistoryView();
                 if (tabName === 'vacations') renderVacationsView();
+                if (tabName === 'connections') renderConnectionsView();
             }
 
             /* ---------------------------------------------------------
@@ -4130,6 +4297,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                         if (await rejectUnknownUser()) return;
                         subscribeSupabaseRealtime();
                         closeAuthModal();
+                        logConnection();
                     } else {
                         openAuthModal();
                     }
@@ -4342,6 +4510,8 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     switchTab('presence');
                 });
                 document.getElementById('tab-btn-vacations').addEventListener('click', () => { switchTab('vacations'); });
+                document.getElementById('tab-btn-connections').addEventListener('click', () => { switchTab('connections'); });
+                document.getElementById('conn-refresh').addEventListener('click', () => renderConnectionsView());
                 document.getElementById('tab-btn-history').addEventListener('click', () => { switchTab('history'); updateHistoryBadge(); });
                 document.getElementById('history-emp-filter').addEventListener('change', () => renderHistoryView());
                 document.getElementById('btn-clear-history').addEventListener('click', () => {
@@ -4375,7 +4545,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
 
                 function preparePrint() {
                     document.body.dataset.tab = state.activeTab;
-                    const titles = { planning: 'Planning', summary: 'Récapitulatif des congés', overtime: 'Heures supplémentaires & récupérations', history: 'Historique des modifications', vacations: 'Niveau des vacances', holidays: 'Jours fériés', presence: 'Présences' };
+                    const titles = { planning: 'Planning', summary: 'Récapitulatif des congés', overtime: 'Heures supplémentaires & récupérations', history: 'Historique des modifications', vacations: 'Niveau des vacances', connections: 'Connexions', holidays: 'Jours fériés', presence: 'Présences' };
                     const stamp = document.getElementById('print-stamp');
                     const periodTxt = (state.activeTab === 'planning') ? `${MONTHS_SHORT[state.month]} ${state.year}` : String(state.year);
                     if (stamp) stamp.textContent = `Gestion des congés – ${titles[state.activeTab] || ''} – ${periodTxt} – imprimé le ${new Date().toLocaleDateString('fr-BE')}`;
@@ -4678,6 +4848,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                         subscribeSupabaseRealtime();
                         updateCloudStatusUI();
                         closeAuthModal();
+                        logConnection();
                         renderAll();
                         showToast(`Connecté en tant que ${supabaseUser.email}`);
                     } catch (err) {
