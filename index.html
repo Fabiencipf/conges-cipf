@@ -2524,9 +2524,12 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 return { value: Math.max(0, Math.round(src * 100) / 100), auto: true };
             }
 
+            const DAY_EQUIV_HOURS = 7.6;
+
             function calculateEmployeeBalances(emp, year) {
                 const q = getEmployeeYearQuotas(emp, year);
-                const avgDay = getEmpAverageDailyHours(emp) || 7.6;
+                // Équivalence jours/heures des estimations : 1 jour = 7,6 h pour tout le monde (indépendamment du régime horaire)
+                const avgDay = DAY_EQUIV_HOURS;
                 const ferDays = (q.ferDays !== undefined && q.ferDays !== null) ? Number(q.ferDays) : 2;
                 const rep = q.reports || { RV20: 0, RV4: 0, RREC: 0 };
 
@@ -3528,7 +3531,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 const box = document.getElementById('summary-monthly');
                 const emp = state.employees.find(e => e.id === empId);
                 if (!box || !emp) return;
-                const avgDay = getEmpAverageDailyHours(emp) || 7.6;
+                const avgDay = DAY_EQUIV_HOURS;
                 const taken = PART_CODES.map(() => Array(12).fill(0));
                 const L = (state.leaves && state.leaves[emp.id]) || {};
                 Object.entries(L).forEach(([k, e]) => {
@@ -4574,7 +4577,6 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                             state.history = (Array.isArray(state.history) ? state.history : []).filter(e => !ids.has(e.id));
                             state.historyDeleted = Array.from(new Set([].concat(Array.isArray(state.historyDeleted) ? state.historyDeleted : [], Array.from(ids)))).slice(-3000);
                             histSel.clear();
-                            appendHistory([mkEntry({ k: 'C', e: '', n: '', x: nb + ' ligne' + (nb > 1 ? 's' : '') + ' supprimée' + (nb > 1 ? 's' : '') + ' de l\'historique' })]);
                             saveState();
                             renderAll();
                             showToast('Lignes supprimées de l\'historique.');
