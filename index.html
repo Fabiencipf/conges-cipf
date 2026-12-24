@@ -1015,6 +1015,7 @@
                 </div>
                 <div class="flex items-center gap-2">
                     <select id="history-emp-filter" class="no-print text-xs font-semibold border border-slate-300 rounded-lg px-2 py-1.5 bg-white"></select>
+                    <button type="button" id="btn-delete-history-sel" class="no-print hidden inline-flex items-center gap-1 bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 text-xs font-bold px-3 py-1.5 rounded-xl transition" title="Réservé aux super administrateurs">🗑️ Supprimer la sélection (0)</button>
                     <button type="button" id="btn-clear-history" class="no-print hidden inline-flex items-center gap-1 bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition" title="Réservé aux super administrateurs">🗑️ Vider l'historique</button>
                     <button type="button" data-action="print-tab" class="no-print inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition">🖨️ Imprimer cet onglet</button>
                 </div>
@@ -1029,6 +1030,7 @@
                             <th class="py-2.5 px-3">Modification</th>
                             <th class="py-2.5 px-3">Détail</th>
                             <th class="py-2.5 px-3 text-center no-print" title="À cocher une fois la modification lue">Lu</th>
+                            <th id="history-del-th" class="hidden py-2.5 px-3 text-center no-print" title="Cocher les lignes à supprimer (super administrateur)"><input type="checkbox" id="history-sel-all" class="w-4 h-4 accent-rose-600 cursor-pointer" title="Tout sélectionner"></th>
                         </tr>
                     </thead>
                     <tbody id="history-tbody" class="divide-y divide-slate-100"></tbody>
@@ -1776,6 +1778,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 if (!Array.isArray(base.overtimeLogs)) base.overtimeLogs = [];
                 if (!Array.isArray(base.history)) base.history = [];
                 if (typeof base.historyClearedAt !== 'string') base.historyClearedAt = '';
+                if (!Array.isArray(base.historyDeleted)) base.historyDeleted = [];
                 if (!base.holidaysByYear || typeof base.holidaysByYear !== 'object') base.holidaysByYear = {};
                 if (!base.selectedEmployeeId || !base.employees.some(e => e.id === base.selectedEmployeeId)) {
                     base.selectedEmployeeId = base.employees[0].id;
@@ -1807,10 +1810,11 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 state.history = state.history.concat(entries).slice(-HISTORY_MAX);
             }
 
-            function mergeHistory(a, b, clearedAt) {
+            function mergeHistory(a, b, clearedAt, deletedIds) {
+                const delSet = new Set(Array.isArray(deletedIds) ? deletedIds : []);
                 const map = new Map();
                 [].concat(Array.isArray(a) ? a : [], Array.isArray(b) ? b : []).forEach(e => {
-                    if (!e || !e.id) return;
+                    if (!e || !e.id || delSet.has(e.id)) return;
                     const prev = map.get(e.id);
                     if (!prev) {
                         map.set(e.id, Object.assign({}, e, e.r ? { r: e.r.slice() } : {}));
@@ -2386,9 +2390,18 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 if (it.k === 'H') {
                     return { action: it.a === 'add' ? 'Jour férié ajouté' : 'Jour férié supprimé', detail: `${it.d ? fmtHistoryDate(it.d) : ''} · ${it.x || ''}` };
                 }
+                if (it.k === 'C' && it.x && it.x !== 'Historique vidé') return { action: 'Lignes supprimées', detail: it.x };
                 if (it.k === 'C') return { action: 'Historique vidé', detail: 'Les entrées plus anciennes ont été supprimées' };
                 if (it.k === 'B') return { action: 'Opération groupée', detail: `${it.x || ''} (${it.c || 0} cases)` };
                 return { action: '—', detail: '' };
+            }
+
+            const histSel = new Set();
+            function updateHistSelUI() {
+                const b = document.getElementById('btn-delete-history-sel');
+                if (!b) return;
+                b.textContent = '🗑️ Supprimer la sélection (' + histSel.size + ')';
+                b.classList.toggle('hidden', !canClearHistory() || histSel.size === 0);
             }
 
             function renderHistoryView() {
@@ -2397,6 +2410,10 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 if (!canSeeHistory()) { tbody.innerHTML = ''; return; }
                 const clearBtn = document.getElementById('btn-clear-history');
                 if (clearBtn) clearBtn.classList.toggle('hidden', !canClearHistory());
+                const canDel = canClearHistory();
+                const delTh = document.getElementById('history-del-th');
+                if (delTh) delTh.classList.toggle('hidden', !canDel);
+                if (!canDel) histSel.clear();
                 const sel = document.getElementById('history-emp-filter');
                 const all = Array.isArray(state.history) ? state.history : [];
                 if (sel) {
@@ -2412,7 +2429,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 const me = currentActorEmail();
                 const fmtTs = (ts) => new Date(ts).toLocaleString('fr-BE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
                 if (groups.length === 0) {
-                    tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-slate-400">Aucune modification enregistrée pour le moment. Le journal se remplit à partir de maintenant, à chaque modification du planning.</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-slate-400">Aucune modification enregistrée pour le moment. Le journal se remplit à partir de maintenant, à chaque modification du planning.</td></tr>`;
                 } else {
                     const shownGroups = groups.slice(0, 400);
                     tbody.innerHTML = shownGroups.map((g, gi) => {
@@ -2428,14 +2445,26 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                             <td class="py-2 px-3">${d.action}</td>
                             <td class="py-2 px-3 text-slate-600">${d.detail}</td>
                             <td class="py-2 px-3 text-center no-print"><input type="checkbox" data-hist-read="${gi}" ${isNew ? '' : 'checked disabled'} title="${readTitle}" class="w-4 h-4 accent-emerald-600 cursor-pointer"></td>
+                            ${canDel ? `<td class="py-2 px-3 text-center no-print"><input type="checkbox" data-hist-del="${gi}" ${histSel.has(it.id) ? 'checked' : ''} title="Sélectionner pour suppression" class="w-4 h-4 accent-rose-600 cursor-pointer"></td>` : ''}
                         </tr>`;
                     }).join('');
+                    tbody.querySelectorAll('input[data-hist-del]').forEach(box => {
+                        box.addEventListener('change', () => {
+                            const g = shownGroups[Number(box.dataset.histDel)];
+                            if (!g) return;
+                            if (box.checked) histSel.add(g.items[0].id); else histSel.delete(g.items[0].id);
+                            updateHistSelUI();
+                        });
+                    });
+                    const selAll = document.getElementById('history-sel-all');
+                    if (selAll) selAll.checked = canDel && shownGroups.length > 0 && shownGroups.every(g => histSel.has(g.items[0].id));
                     tbody.querySelectorAll('input[data-hist-read]').forEach(box => {
                         box.addEventListener('change', () => {
                             if (box.checked) markGroupRead(shownGroups[Number(box.dataset.histRead)]);
                         });
                     });
                 }
+                updateHistSelUI();
                 const info = document.getElementById('history-info');
                 if (info) info.textContent = `${groups.length} modification${groups.length > 1 ? 's' : ''} affichée${groups.length > 1 ? 's' : ''} (journal limité aux ${HISTORY_MAX} dernières opérations).`;
             }
@@ -3777,16 +3806,19 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     d.toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' });
             }
 
-            async function renderConnectionsView() {
+            let connRenderedAt = 0;
+            async function renderConnectionsView(force) {
                 const sum = document.getElementById('conn-summary');
                 const logBox = document.getElementById('conn-log');
                 if (!sum || !logBox) return;
+                // La synchronisation automatique relance l'affichage toutes les ~12 s : on ne relit les connexions que si nécessaire
+                if (force !== true && connRenderedAt && (Date.now() - connRenderedAt) < 60000) return;
                 if (!supabaseClient || !supabaseUser) {
                     sum.innerHTML = '<p class="text-xs text-slate-500">Connectez-vous au cloud pour afficher les connexions.</p>';
                     logBox.innerHTML = '';
                     return;
                 }
-                sum.innerHTML = '<p class="text-xs text-slate-500">Chargement…</p>';
+                if (!sum.innerHTML.trim()) sum.innerHTML = '<p class="text-xs text-slate-500">Chargement…</p>';
                 let rows = [];
                 try {
                     const res = await supabaseClient.from(SUPABASE_TABLE).select('id,payload').like('id', CONN_PREFIX + '%');
@@ -3838,6 +3870,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 });
                 h += '</tbody></table>';
                 sum.innerHTML = h;
+                connRenderedAt = Date.now();
 
                 const all = [];
                 people.forEach(p => p.log.forEach(d => all.push({ name: p.name, d: d })));
@@ -3898,7 +3931,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                 if (tabName === 'presence') renderPresenceView();
                 if (tabName === 'history') renderHistoryView();
                 if (tabName === 'vacations') renderVacationsView();
-                if (tabName === 'connections') renderConnectionsView();
+                if (tabName === 'connections') renderConnectionsView(false);
             }
 
             /* ---------------------------------------------------------
@@ -4373,10 +4406,12 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     if (remoteErr) throw remoteErr;
                     // Date du dernier vidage de l'historique (les entrées plus anciennes ne reviennent jamais)
                     const historyClearedAt = [remoteRow && remoteRow.payload ? remoteRow.payload.historyClearedAt : '', state.historyClearedAt].filter(Boolean).sort().pop() || '';
-                    const mergedHistory = mergeHistory(remoteRow && remoteRow.payload ? remoteRow.payload.history : [], state.history, historyClearedAt);
+                    const historyDeleted = Array.from(new Set([].concat(remoteRow && remoteRow.payload && Array.isArray(remoteRow.payload.historyDeleted) ? remoteRow.payload.historyDeleted : [], Array.isArray(state.historyDeleted) ? state.historyDeleted : []))).slice(-3000);
+                    const mergedHistory = mergeHistory(remoteRow && remoteRow.payload ? remoteRow.payload.history : [], state.history, historyClearedAt, historyDeleted);
                     state.history = mergedHistory;
                     state.historyClearedAt = historyClearedAt;
-                    payloadToSend = Object.assign({}, state, { history: mergedHistory, historyClearedAt });
+                    state.historyDeleted = historyDeleted;
+                    payloadToSend = Object.assign({}, state, { history: mergedHistory, historyClearedAt, historyDeleted });
                     if (restrictedMe) {
                         // Collaborateur : on part de la version du serveur et on n'y remplace que SA ligne et SES heures sup.
                         if (remoteRow && remoteRow.payload && Array.isArray(remoteRow.payload.employees)) {
@@ -4396,6 +4431,7 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                             merged.overtimeLogs = othersLogs.concat(myLogs);
                             merged.history = mergedHistory;
                             merged.historyClearedAt = historyClearedAt;
+                            merged.historyDeleted = historyDeleted;
                             payloadToSend = merged;
                         }
                     }
@@ -4510,10 +4546,41 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                     switchTab('presence');
                 });
                 document.getElementById('tab-btn-vacations').addEventListener('click', () => { switchTab('vacations'); });
-                document.getElementById('tab-btn-connections').addEventListener('click', () => { switchTab('connections'); });
-                document.getElementById('conn-refresh').addEventListener('click', () => renderConnectionsView());
+                document.getElementById('tab-btn-connections').addEventListener('click', () => { connRenderedAt = 0; switchTab('connections'); });
+                document.getElementById('conn-refresh').addEventListener('click', () => renderConnectionsView(true));
                 document.getElementById('tab-btn-history').addEventListener('click', () => { switchTab('history'); updateHistoryBadge(); });
                 document.getElementById('history-emp-filter').addEventListener('change', () => renderHistoryView());
+                document.getElementById('history-sel-all').addEventListener('change', (ev) => {
+                    if (!canClearHistory()) return;
+                    const sel = document.getElementById('history-emp-filter');
+                    const f = sel ? sel.value : 'ALL';
+                    const all = Array.isArray(state.history) ? state.history : [];
+                    groupHistory(all.filter(e => f === 'ALL' || String(e.e) === String(f))).slice(0, 400).forEach(g => {
+                        if (ev.target.checked) histSel.add(g.items[0].id); else histSel.delete(g.items[0].id);
+                    });
+                    renderHistoryView();
+                });
+                document.getElementById('btn-delete-history-sel').addEventListener('click', () => {
+                    if (!canClearHistory() || histSel.size === 0) return;
+                    const nb = histSel.size;
+                    showConfirmDialog(
+                        'Supprimer ces lignes ?',
+                        nb + ' ligne' + (nb > 1 ? 's' : '') + ' de l\'historique ser' + (nb > 1 ? 'ont' : 'a') + ' définitivement supprimée' + (nb > 1 ? 's' : '') + ' pour tous les administrateurs. Cette action est irréversible.',
+                        () => {
+                            const ids = new Set();
+                            groupHistory(Array.isArray(state.history) ? state.history : []).forEach(g => {
+                                if (histSel.has(g.items[0].id)) g.items.forEach(it => ids.add(it.id));
+                            });
+                            state.history = (Array.isArray(state.history) ? state.history : []).filter(e => !ids.has(e.id));
+                            state.historyDeleted = Array.from(new Set([].concat(Array.isArray(state.historyDeleted) ? state.historyDeleted : [], Array.from(ids)))).slice(-3000);
+                            histSel.clear();
+                            appendHistory([mkEntry({ k: 'C', e: '', n: '', x: nb + ' ligne' + (nb > 1 ? 's' : '') + ' supprimée' + (nb > 1 ? 's' : '') + ' de l\'historique' })]);
+                            saveState();
+                            renderAll();
+                            showToast('Lignes supprimées de l\'historique.');
+                        }
+                    );
+                });
                 document.getElementById('btn-clear-history').addEventListener('click', () => {
                     if (!canClearHistory()) return;
                     showConfirmDialog(
@@ -4523,6 +4590,8 @@ alter publication supabase_realtime add table public.conges_state;</pre>
                             const nowMs = Date.now();
                             state.historyClearedAt = new Date(nowMs).toISOString();
                             state.history = [];
+                            state.historyDeleted = [];
+                            histSel.clear();
                             appendHistory([Object.assign(mkEntry({ k: 'C', e: '', n: '', x: 'Historique vidé' }), { ts: new Date(nowMs + 1).toISOString() })]);
                             saveState();
                             renderAll();
